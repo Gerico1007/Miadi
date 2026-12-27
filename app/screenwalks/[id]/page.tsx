@@ -52,6 +52,7 @@ import { reviewToken } from "@miadi/connector/reviews"
 import { reviewServiceBase } from "@/app/chronicle/lib/artefactRef"
 import { readLedger } from "@/lib/research"
 import { findRegistration, isRegistrant, landingMode, listRegistrations, readTranscriptText, registryRights, relationsInto } from "@/lib/screenwalk-registry"
+import { portalActor } from "@/lib/screenwalk-portal"
 import { ownTranscriptFacts, relatedReviews, reviewTranscriptOf, type DigestCheck, type ReviewTranscript } from "@/lib/screenwalk-transcript"
 import {
   BLUE_STEPS,
@@ -399,6 +400,11 @@ export default async function ScreenwalkRegistrationPage({ params }: { params: P
     capacity: registrant
       ? "Registrant of this walk, birthing the follow-ups its registration carries (Blue's follow-through step)"
       : `${rights.steward ? "Steward of screenwalk registrations" : "Reviewer of screenwalk names"}, birthing on ${shortName(r.registered.by.name)}'s record the follow-ups it carries (Blue's follow-through step)`,
+    mandate_source: "jgwill/Miadi#1323",
+  }
+  // One press promotes a candidate (Guillaume's hybrid of 2026-12-21): the capacity that act records.
+  const promoteCapacity = {
+    capacity: registrant ? "Registrant of this walk, promoting a candidate to an open follow-up" : `${rights.steward ? "Steward of screenwalk registrations" : "Reviewer of screenwalk names"}, promoting a candidate on ${shortName(r.registered.by.name)}'s record to an open follow-up`,
     mandate_source: "jgwill/Miadi#1323",
   }
   const transcript = readTranscriptText(found)
@@ -1012,7 +1018,7 @@ export default async function ScreenwalkRegistrationPage({ params }: { params: P
         )}
       </section>
 
-      <FollowUpsSection found={found} mayAct={rights.person && (rights.steward || rights.reviewer || registrant)} actor={identity.person.name} capacity={followUpCapacity} />
+      <FollowUpsSection found={found} mayAct={rights.person && (rights.steward || rights.reviewer || registrant)} actor={identity.person.name} capacity={followUpCapacity} promoteCapacity={promoteCapacity} agent={portalActor(identity).kind === "agent"} />
 
       <section style={SECTION} aria-label="The Blue responsibility">
         <SectionTitle icon={<ListTodo aria-hidden size={14} strokeWidth={1.9} style={ICON} />}>The six steps of the Blue responsibility</SectionTitle>

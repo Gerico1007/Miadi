@@ -79,7 +79,7 @@ the command construction is tested, ffmpeg itself is not invoked in tests) and `
 reference cycle and raw formats; container formats need ffmpeg).
 
 `decodeMonoF32(path, { sampleRate = 44100, maxSeconds = 1800 })` decodes any recording ffmpeg
-reads to mono 32-bit float samples, which `@miadi/ava8-measure/voice` reads for pitch.
+reads to mono 32-bit float samples, which `@miadi/orpheus-measure/voice` reads for pitch.
 `tempoOfSamples(samples, sampleRate)` and `probeTempo(path)` read the tempo in beats per
 minute with `music-tempo`, the beat tracker gmtermux's BPM probe used. On six real takes they
 read the same tempo it did, from identical samples.
@@ -87,7 +87,8 @@ read the same tempo it did, from identical samples.
 `probeDurationSeconds(path)` measures how long a take plays with `ffprobe`
 (Safari's fragmented MP4 records 0 in its movie header, so the header is not
 read). It keeps each answer for the process, keyed by path, size and mtime, and
-runs at most four probes at once. `assign` stores the measured duration in the
+runs at most four probes at once. `assign` takes an optional `ceremony: { id, participation_id? }`, the
+ceremony a take was recorded for, and writes it in the bundle's descriptor. It stores the measured duration in the
 bundle's `capture.json`. The recorder's own `durationSeconds` is the time from
 start to stop, pauses included, so it is not used for this.
 

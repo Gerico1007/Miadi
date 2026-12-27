@@ -1,5 +1,9 @@
 import { writingHostRedirects, writingHostRewrites } from './lib/writing-host.mjs'
 import { explorerHostRewrites } from './lib/explorer-host.mjs'
+import { chapterRewrites } from './lib/chapter-address.mjs'
+import { mediaDoorRewrites } from './lib/media-door.mjs'
+import { phonePageFrameHeaders } from './lib/phone-page-frame.mjs'
+import { filmBookHeaders } from './lib/film-book.mjs'
 
 /** @type {import('next').NextConfig} */
 const nextConfig = {
@@ -39,9 +43,31 @@ const nextConfig = {
     // reached for three days (the default rootTtlMs) is removed from the cache.
     // Experimental in Next 16.4 (jgwill/Miadi#1178).
     turbopackGc: true,
+    // At a start, Next loads the code of all 511 pages and routes before it answers
+    // anyone: 7 to 18 s of silence on a busy gaia, after every refresh and every
+    // restart (jgwill/Miadi#1021). Each page is loaded at its first visit instead.
+    preloadEntriesOnStart: false,
   },
   images: {
     unoptimized: true,
+  },
+  poweredByHeader: false, // jgwill/Miadi#515
+  async headers() {
+    // Keep same-origin viewer frames working. Leave sandbox and referrer
+    // policies to the routes that serve the content (jgwill/Miadi#1435).
+    return [
+      {
+        source: '/:path*',
+        headers: [
+          { key: 'X-Content-Type-Options', value: 'nosniff' },
+          { key: 'X-Frame-Options', value: 'SAMEORIGIN' },
+        ],
+      },
+      // Nothing unless this host names its phone page, the one other address that frames Miadi.
+      ...phonePageFrameHeaders(),
+      // The page of a film's book loads no address in a frame. After the line above, whose rule it repeats (jgwill/Miadi#1309).
+      ...filmBookHeaders(),
+    ]
   },
   async redirects() {
     return [
@@ -57,8 +83,10 @@ const nextConfig = {
     ]
   },
   async rewrites() {
-    // Nothing unless MIADI_WRITING_HOST or MIADI_EXPLORER_HOST names a host (Episode 567, S1; jgwill/Miadi#966).
-    return { beforeFiles: [...writingHostRewrites(), ...explorerHostRewrites()], afterFiles: [], fallback: [] }
+    // The host rewrites are nothing unless MIADI_WRITING_HOST or MIADI_EXPLORER_HOST names a host (Episode 567, S1; jgwill/Miadi#966).
+    // A chapter's address is served by its episode's room (jgwill/Miadi#1347).
+    // The media door answers under /media (jgwill/Miadi#1218).
+    return { beforeFiles: [...writingHostRewrites(), ...explorerHostRewrites(), ...mediaDoorRewrites()], afterFiles: chapterRewrites(), fallback: [] }
   },
   transpilePackages: [
     '@miadi/inquiry-weave',

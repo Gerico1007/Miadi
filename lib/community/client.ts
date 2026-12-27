@@ -104,6 +104,23 @@ export async function api<T>(path: string, init?: RequestInit & { json?: unknown
   return { ok: res.ok, status: res.status, data: data as T & { error?: string; hint?: string } };
 }
 
+const AGAIN_MS = [1_000, 3_000, 8_000];
+
+/**
+ * A read asked again when nobody answered: the network dropped it, or the wheel, which is on another host, was slow
+ * (a status of 500 or more). A page opened at such a moment stayed on its error, or on "loading", until the person
+ * reloaded it (jgwill/Miadi#1197). Only for a read: an act asked twice could be done twice.
+ * `onWait` is called before each wait, so the page can say that it asks again.
+ */
+export async function readAgain<T>(read: () => Promise<ApiResult<T>>, waits: readonly number[] = AGAIN_MS, onWait?: () => void): Promise<ApiResult<T>> {
+  for (let i = 0; ; i += 1) {
+    const answer = await read().catch(() => ({ ok: false, status: 0, data: { error: "Miadi did not answer. Look at your connection, then open the page again." } as T & { error?: string } }));
+    if (answer.ok || (answer.status > 0 && answer.status < 500) || i >= waits.length) return answer;
+    onWait?.();
+    await new Promise((done) => setTimeout(done, waits[i]));
+  }
+}
+
 /**
  * Who is looking, for a page in the browser. A visitor is answered with a 200, so nothing is logged
  * as a failure on every page, and is returned here as the 401 every caller already reads.
@@ -127,7 +144,7 @@ export function episodeNumberOf(path?: string): string | undefined {
   return path?.match(/-episode-(\d+)-/)?.[1];
 }
 
-export interface AuditRecord { id: string; at: string; actor_id: string; actor_name?: string; action: string; entity_type?: string; entity_id?: string; metadata?: Record<string, unknown>; origin?: string }
+export type { AuditRecord } from "@miadi/admin-ui/audit";
 export type RegistrationMode = "invite_only" | "open" | "closed";
 export interface CommunityConfig { registration: RegistrationMode; default_role: Role; default_api_access: boolean; role_grants: Partial<Record<Role, string[]>>; site_notice?: string; output_languages: string[]; default_output_language: string; updated_at?: string; updated_by?: string }
 export interface Stats {

@@ -40,11 +40,21 @@ Flags:
       --status <text>      manifest status (default: vessel). An adopted directory
                            usually already holds finished work — say so here rather
                            than stamping it empty
+      --audience <who>     who reads it: community (default: people signed in to
+                           Miadi) or public (everyone), when a person asks for it
       --register [url]     register the episode card into medicine-wheel; url
                            defaults to $MIADI_CHRONICLE_MW_URL, then the legacy
                            $MW_API_URL_OVERRIDE / $MW_API_URL (no other default
                            is assumed)
       --no-register        never register, even when a wheel url is set
+      --nearest            show the rule (a chapter or an episode?) and the episodes
+                           nearest this title, goal and references; create nothing.
+                           Run it before minting. -n is not needed
+      --opened-as <branch> which branch of the rule holds: made_again, starts_from or
+                           separate. It writes the lineage the branch calls for. A
+                           chapter is refused: mkchapter opens one
+      --of <episode>       the other episode, for made_again and starts_from
+      --because <text>     why that branch holds, kept in episode.yaml
   -h, --help
 
 Creates <root>/<local-date>-episode-<number>-<slug>/episode.yaml (status: vessel).
@@ -75,6 +85,12 @@ function normalizeSlug(title) {
     .replace(/^-+|-+$/g, "")
 }
 
+/** Who reads an episode. The same words as inquiry-weave's EPISODE_AUDIENCE_READERS. */
+const AUDIENCE_READERS = {
+  community: "people signed in to Miadi",
+  public: "everyone, without signing in",
+}
+
 const PLAIN_SCALAR = /^[A-Za-z][A-Za-z0-9 ._-]*$/
 const YAML_RESERVED = /^(true|false|null|~|yes|no|on|off)$/i
 
@@ -92,11 +108,18 @@ function buildManifestYaml(vessel) {
     `date: '${vessel.date}'`,
     "series: miadi-chronicle",
     `status: ${yamlScalar(vessel.status ?? "vessel")}`,
+    `audience: ${vessel.audience ?? "community"}`,
     "type: chronicle-episode",
     `goal: ${yamlScalar(vessel.goal)}`,
     "references:",
     ...vessel.references.map((reference) => `  - ${yamlScalar(reference)}`),
   ]
+  if (vessel.openedAs) {
+    lines.push("opened_as:", `  branch: ${vessel.openedAs.branch}`)
+    if (vessel.openedAs.of) lines.push(`  of: ${/^\d+$/.test(vessel.openedAs.of) ? Number(vessel.openedAs.of) : yamlScalar(vessel.openedAs.of)}`)
+    // With another episode named, the lineage edge toward it carries these words.
+    if (!vessel.openedAs.of) lines.push(`  reason: ${yamlScalar(vessel.openedAs.reason)}`)
+  }
   return `${lines.join("\n")}\n`
 }
 
@@ -160,6 +183,25 @@ function parseArgs(argv) {
         parsed.status = valueOf(index, token)
         index += 1
         break
+      case "--audience":
+        parsed.audience = valueOf(index, token)
+        index += 1
+        break
+      case "--nearest":
+        parsed.nearest = true
+        break
+      case "--opened-as":
+        parsed.openedAs = valueOf(index, token)
+        index += 1
+        break
+      case "--of":
+        parsed.of = valueOf(index, token)
+        index += 1
+        break
+      case "--because":
+        parsed.because = valueOf(index, token)
+        index += 1
+        break
       default:
         throw new MkepisodeUsageError(`unknown argument '${token}'`)
     }
@@ -169,6 +211,9 @@ function parseArgs(argv) {
 
 function validate(parsed) {
   const number = Number(parsed.number)
+  if (parsed.openedAs === undefined && (parsed.of !== undefined || parsed.because !== undefined)) {
+    throw new MkepisodeUsageError("--of and --because go with --opened-as")
+  }
   if (
     parsed.number === undefined ||
     !/^\d+$/.test(parsed.number) ||
@@ -189,7 +234,9 @@ function validate(parsed) {
   if (slug === "") throw new MkepisodeUsageError(`title '${title}' yields an empty slug`)
   const status = (parsed.status ?? "vessel").trim()
   if (status === "") throw new MkepisodeUsageError("--status must be non-empty")
-  return { number, title, goal, references, slug, status, adopt: parsed.adopt === true, outOfSequence: parsed.outOfSequence === true }
+  const audience = parsed.audience ?? "community"
+  if (!Object.hasOwn(AUDIENCE_READERS, audience)) throw new MkepisodeUsageError(`--audience must be community or public (got '${audience}')`)
+  return { number, title, goal, references, slug, status, audience, adopt: parsed.adopt === true, outOfSequence: parsed.outOfSequence === true }
 }
 
 /**
@@ -211,6 +258,14 @@ async function outOfSequence(weave, chronicleRoot, number) {
         ? `episode ${number} skips past the sequence`
         : null
   return why && `${why}: under ${chronicleRoot} it ends at ${sequence.end}, so the next episode is ${sequence.next}. Mint ${sequence.next}, or pass --out-of-sequence on the person's word (jgwill/Miadi#1083)`
+}
+
+/** The rule and the episodes nearest this one, as lines. An inquiry-weave without them shows nothing. */
+async function chapterOrEpisode(weave, chronicleRoot, vessel, exclude) {
+  if (typeof weave.nearestEpisodes !== "function") {
+    throw new MkepisodeError("the loaded @miadi/inquiry-weave has no nearestEpisodes — 0.22.0 or later is required")
+  }
+  return weave.chapterOrEpisodeLines(await weave.nearestEpisodes(chronicleRoot, { ...vessel, exclude }))
 }
 
 function describeError(error) {
@@ -364,10 +419,20 @@ async function runMkepisode(argv, options = {}) {
       stdout.write(USAGE)
       return parsed.help ? 0 : 2
     }
-    const vessel = validate(parsed)
+    const vessel = validate(parsed.nearest ? { ...parsed, number: "1" } : parsed)
     const registration = resolveRegistration(parsed, env)
     const weave = await load()
     const { chronicleRoot } = weave.resolveEnv({ chronicleRoot: parsed.chronicleRoot }, env)
+    if (parsed.nearest) {
+      stdout.write([...(await chapterOrEpisode(weave, chronicleRoot, vessel)), ""].join("\n"))
+      return 0
+    }
+    // Refuses a chapter, and an answer without its episode or its reason, before anything is written.
+    if (parsed.openedAs !== undefined) {
+      if (vessel.adopt) throw new MkepisodeUsageError("--opened-as answers for a new episode; an adopted folder takes its lineage from inquiry-weave lineage")
+      vessel.openedAs = weave.parseBranchAnswer({ branch: parsed.openedAs, of: parsed.of, reason: parsed.because ?? "" })
+      if (vessel.openedAs.of) vessel.other = await weave.resolveEpisode(chronicleRoot, vessel.openedAs.of)
+    }
 
     let existing
     let ambiguous = false
@@ -475,12 +540,25 @@ async function runMkepisode(argv, options = {}) {
       }
     }
 
+    // The edge the answer calls for, before registration so the card is written once.
+    const field = vessel.other && weave.CHAPTER_OR_EPISODE_RULE.find((rule) => rule.branch === vessel.openedAs.branch).lineage
+    if (field) {
+      await weave.appendLineageEdge({
+        episodeYamlPath: path.join(identity.dir, "episode.yaml"),
+        field,
+        target: { episode: vessel.other.number, path: vessel.other.path },
+        relation: vessel.openedAs.reason,
+      })
+    }
+
     const lines = [
       `${adopted ? "adopted" : "created"}: ${identity.dir}`,
       `  episode: ${identity.number ?? vessel.number}`,
       `  slug: ${identity.slug ?? vessel.slug}`,
       `  goal: ${vessel.goal}`,
       `  references: ${vessel.references.length}`,
+      `  audience: ${vessel.audience}, read by ${AUDIENCE_READERS[vessel.audience]}`,
+      ...(field ? [`  ${field}: ${vessel.other.name}`] : []),
     ]
 
     if (registration.enabled) {
@@ -510,6 +588,27 @@ async function runMkepisode(argv, options = {}) {
         stderr.write(`mkepisode: registration ${outcome.state} — ${outcome.error}\n`)
       }
       lines.push(`  registration: ${outcome.state} ${outcome.node_id}`)
+      if (field) {
+        const edge = await weave
+          .projectLineageEdge(registration.url, {
+            fromNodeId: `chronicle:${identity.name}`,
+            toNodeId: `chronicle:${vessel.other.path}`,
+            relationshipType: field,
+            description: vessel.openedAs.reason,
+          })
+          .catch((error) => ({ state: "pending", error: describeError(error) }))
+        if (edge.error) stderr.write(`mkepisode: lineage edge ${edge.state} — ${edge.error}\n`)
+        lines.push(`  edge: ${edge.state} ${field}`)
+      }
+    }
+    if (!adopted && !vessel.openedAs) {
+      stderr.write(
+        [
+          ...(await chapterOrEpisode(weave, chronicleRoot, vessel, identity.name).catch(() => [])),
+          `No branch was given for episode ${identity.number ?? vessel.number}. If one of these holds, relate them: inquiry-weave lineage --from ${identity.number ?? vessel.number} --to <episode> --kind continues-from|branch-of --relation <why>`,
+          "",
+        ].join("\n"),
+      )
     }
 
     stdout.write([...lines, ""].join("\n"))
@@ -529,6 +628,7 @@ module.exports = {
   parseArgs,
   validate,
   normalizeSlug,
+  AUDIENCE_READERS,
   buildManifestYaml,
   loadInquiryWeave,
   isMissingInquiryWeavePackage,

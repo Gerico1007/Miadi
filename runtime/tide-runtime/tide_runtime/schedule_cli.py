@@ -51,8 +51,9 @@ def schedule():
                    "close the dialog (Esc), then deliver.")
 @click.option("--from", "sent_by", hidden=True, help="The sending session, as JSON. Set by `tide message`.")
 @click.option("--quiet", is_flag=True, hidden=True, help="A message that wakes no idle seat.")
+@click.option("--job-id", type=click.UUID, hidden=True, help="Idempotent job ID for Tide notices.")
 @checked
-def add(session, pane, at, file, after_limit, sent_by, quiet):
+def add(session, pane, at, file, after_limit, sent_by, quiet, job_id):
     """Authorize the saved prompt for unattended delivery.
 
     It is typed as saved, and the agent reads it as a prompt. To write to another agent's session as this
@@ -61,9 +62,15 @@ def add(session, pane, at, file, after_limit, sent_by, quiet):
     target = bind(session, pane)
     queue = Schedule()
     if sent_by:
-        payload = session_message.new_payload(target, file.read(), session_message.check_sender(json.loads(sent_by)), quiet)
-        click.echo(f"{queue.add(session_message.KIND, payload, due)}  {session}  {local_time(due)}  worker: {worker_status(queue)}")
+        who = session_message.check_sender(json.loads(sent_by))
+        if job_id and who["kind"] != "tide":
+            raise ValueError("Only Tide can name a notice job")
+        payload = session_message.new_payload(target, file.read(), who, quiet)
+        job = queue.add(session_message.KIND, payload, due, job_id=job_id.hex if job_id else None)
+        click.echo(f"{job}  {session}  {local_time(due)}  worker: {worker_status(queue)}")
         return
+    if job_id:
+        raise ValueError("Only Tide can name a notice job")
     payload = {"target": target, "text": prompt_text(file.read())}
     if after_limit:
         payload["after_limit"] = True
@@ -136,12 +143,15 @@ def delete(job):
               help="Seconds to wait for the session to read it, before answering why it still waits.")
 @checked
 def message(to, file, pane, at, wait):
-    """Send a message from this agent's session to another agent's session on this host.
+    """Send a message from this agent's session to another agent's session, on this host or on one it steers.
 
     TO is miadi-tmux://<account>@<host>:<tmux session>, or a tmux session of this account. The other agent
     reads it at its next step, even in the middle of a turn, as a message from this session and not from a
     person. When it still waits after three minutes, this session is told why, and told again once it is read.
-    Follow it with `tide schedule show <job>` in the account that runs TO."""
+    Follow it with `tide schedule show <job>` in the account that runs TO.
+
+    An account of another host is reached over SSH when MIADI_TIDE_SSH_ACCOUNTS names it (account@host) and
+    MIADI_TIDE_SSH_OBSERVE does not. Its tide must be 0.9.141 or later."""
     who = session_message.sender()
     user, session = session_message.parse_address(to)
     text = prompt_text(file.read())

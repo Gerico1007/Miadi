@@ -17,11 +17,38 @@
 | the entity relations | drawn from L9: 19 entities, 31 relations, valid by `validate_erd` | Q3, N13, Q18, and the Episode 583 circle for RS4 and RS5 |
 | the sequence of the detour | drawn from L9: 6 participants, 13 messages, 3 fragments, valid by `validate_sequence` | Q20, Q21 |
 
+## What exists since, read on 2026-12-22
+
+The threshold itself is not built. The table above is as it was on 2026-12-03. Four parts have a place now:
+
+| part | what exists | what remains |
+|---|---|---|
+| the type of a ceremony | `work_kind` on the ceremony record, with the list `WORK_KINDS` (medicine wheel 0.28.0). A candidate answer to Q18 | the list holds `software_development` only. The three named types are not in it |
+| who takes part | `/api/ceremony/<id>/participations`, with the origins named, default, moved and routed (jgwill/Miadi#1124) | `mct new` cannot name a ceremony, so a session is placed after its start (jgwill/Miadi#1172) |
+| the person's own circle | opened on the first visit to `/me` (jgwill/Miadi#1231) | its restricted part, after Q20 (jgwill/Miadi#1166) |
+| a session from one written text | `miadi-run start` | the brief approved by the person at the threshold (Q3) |
+
+First use together: miadi-ceremony://3c9269ac-9e15-481f-9035-cbf00fecc663, in Episode 587 (miadi-chronicle://587). The six points below are unchanged.
+
 ## Validation
 
 Guillaume and Ava validate that these specifications and jgwill/Miadi#1185 read their definitions as they mean them (mail uid 327). The rest of the work starts from that validation.
 
-## Waiting on Guillaume's confirmation
+## Decided by Guillaume on 2026-12-03
+
+In miadi-screenwalk:2612031337 (0:55 to 2:43), after Ava's mail uid 328, Guillaume heard the recommendations on the six points below and on Q4. They named them the final result of the discussion, asked that they go to Ava as such, and asked that the system work from them. They added that they might be wrong in thinking everything was settled. Recorded here on 2026-12-22 by Mia, companion seat of Episode 587 (miadi-chronicle://587).
+
+| point | what is retained | how it is known |
+|---|---|---|
+| Q4 | Scenario b of jgwill/Miadi#1185: the person chooses at creation. The hearth is the fallback | read aloud in the walk |
+| Q3 | Ava's proposal, with Mia's two conditions | read aloud in the walk |
+| Q17 | A feeling the person names: on. A feeling they let show without naming it: off until they turn it on. The other defaults are Ava's | the two feelings are read aloud, the other defaults follow |
+| F25, which is Q20 here | Nothing of the hearth's restricted layer is written before the rule for restricted reading is settled | read aloud in the walk |
+| Q2, N13, N14, Q19 | Ava's proposals | the walk says the rest follows the same logic and does not read them. Mia's position and Ava's proposal are the same on each |
+
+**Not seen here:** Ava's own confirmation. miadi-screenwalk:2612040828 (2:07) reports it in an assistant's voice, and no message of hers saying so is in the factory's mailbox files. The captions of both walks are automatic and uncorrected. The numbered parts still mark these points "proposed": whoever builds the first of them changes the mark in the same commit.
+
+## The six points as they were put to Guillaume
 
 Ava's mail uid 328 asks that nobody decide these points for him. Her mail names five (Q2, Q3, N13, N14 and a precision on Q1), and her index file names the defaults of the preference in place of N14: six in all. Each is shown with what his own mails say, Ava's proposal, and Mia's position. The parts carry Ava's proposal and mark it proposed.
 

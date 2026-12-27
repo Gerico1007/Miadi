@@ -38,6 +38,22 @@ Contains:
 
 Real-time ceremonial interface transforming development work into immersive story scenes read from three perspectives. See [live-story-monitor/STATUS.md](./live-story-monitor/STATUS.md) for full implementation status.
 
+### 🔑 [companion-access/](./companion-access/)
+**Who opens a companion's conversation, who talks with one, who starts one** — ✅ Built (jgwill/Miadi#1427)
+
+One answer for a person and an episode, read by the site and by the companion's page: a seat in the Root
+Circle opens, and talking with a companion or starting one are permissions given in `/admin`.
+
+- **Spec**: `SPEC.md`, with `companion-access.kin.md` and `STATUS.md`
+
+### 🤝 [shared-creation/](./shared-creation/)
+**A ceremony is a shared creation: one agreement when a person takes a seat, and no question after it** — 🔧 The agreement is built, what follows from it is next (jgwill/Miadi#1440)
+
+A person reads six points and accepts them once, by their own touch. One answer says who accepted, which
+version, and whether it holds, and the companions read it instead of asking.
+
+- **Spec**: `SPEC.md`, with `shared-creation.kin.md` and `STATUS.md`
+
 ### 🎯 [stcgoal-factory-role/](./stcgoal-factory-role/)
 **stcgoal: the factory role that keeps the structural tension work** — 📋 Specified, not built
 
@@ -131,6 +147,7 @@ surface (jgwill/Miadi#782). The root holds only this roadmap and `AGENTS.md`.
 |--------|---------|---------|--------|
 | [`capture/`](./capture/) | `capture-vocabulary.spec.md` (read first: the vocabulary law), `capture-service.spec.md` | The capture domain's words, and the deployable that wraps the capture core | ⚖️ Ruled · 🌱 Specified |
 | [`skill-provider-sync/`](./skill-provider-sync/) | Skill provider sync: a skill in its repository and in LangFuse stay one skill (proposed) |
+| [`session-in-ceremony/`](./session-in-ceremony/) | `SPEC.md`, `launchers.spec.md`, `session-in-ceremony.kin.md`, `STATUS.md`, `two-perspectives/` | A session of an agent takes its place in a ceremony at its launch, once, and says when it ends and comes back; the ceremony's page lists its sessions; one page for whoever writes another launcher (jgwill/Miadi#1124) | ✅ Built for Claude Code sessions |
 | [`factory-calendar/`](./factory-calendar/) | `SPEC.md`, `01-current-reality.md`, `factory-calendar.kin.md` | The factory's calendar: an event is a calendar event, a ceremony in a talking circle and an episode, naming each other; invitations answered, meetings planned on ceremonies | 📋 Proposed (answering an invitation is built) |
 | [`factory-charts/`](./factory-charts/) | `factory-charts.spec.md`, `factory-charts.kin.md`, `STATUS.md` | The factory's structural tension charts in every store (coaia-narrative memories, the wheel's chart document, Asterion, the connector's intentions): one contract, the steward, the keeper and the Missions, and Asterion's chart model as it moves into jgwill/Miadi (`intention:71d4f20b-7c50-4eba-bcd3-5eb50c1cc1c3`) | 📋 Proposed (step 1 done) |
 | [`attention-and-rulings/`](./attention-and-rulings/) | `SPEC.md`, `01-current-reality.md`, `attention-and-rulings.kin.md` | How the factory asks a person for attention (one ask, to a profile), decides what needs one (a published decision model), and lets rulings move each model's bars | 📋 Proposed |
@@ -268,6 +285,7 @@ or its `00-` master. Layout: jgwill/llms-txt `llms-rispecs-layout.md`.
 | [`a2a/`](./a2a/) | A2A RISE Specifications |
 | [`Ava_Requirements/`](./Ava_Requirements/) | RAG — agentic flywheel integration (legacy Ava requirements) |
 | [`capture/`](./capture/) | Capture vocabulary law and capture service |
+| [`ceremony-drawings/`](./ceremony-drawings/) | The drawings a ceremony holds beside its episode's: brought in with their source, marked and developed with the companion of that ceremony, read by nobody outside it (built except the way back up to the episode, jgwill/Miadi#1197) |
 | [`ceremony/`](./ceremony/) | Ceremony Subsystem |
 | [`coaia-narrative-integration/`](./coaia-narrative-integration/) | coaia-narrative integration (spec + kin) |
 | [`code-mode-tool-use/`](./code-mode-tool-use/) | Code Mode tool use: a script read as one unit with the calls it made, a seat's context made in one script kept beside its mission, scripts that worked kept as recipes in the kit's skills (specified under jgwill/Miadi#1114, 01 implemented under jgwill/Miadi#1113) |
@@ -282,6 +300,7 @@ or its `00-` master. Layout: jgwill/llms-txt `llms-rispecs-layout.md`.
 | [`episode-participants/`](./episode-participants/) | Episode participants (proposed): a person and their agent take part in an episode through the connector from a machine that holds none of it, with comments at a position of a media file, on the episode's page and on the arrival wall; an outside Space held as a prototype through modification compositions; and how an issue's kind is decided, with the templates that would carry each kind |
 | [`episode-video-consent-checks/`](./episode-video-consent-checks/) | Episode video consent checks: mention or record, and the agent's pre-flight |
 | [`events/`](./events/) | Miadi Event Spine; factory fact subscriptions (a person chooses facts and receives them at their own address, envisioned); drafts followed from another host (a reader sees the drafts shown to them in `miadi-chronicle` and asks what one implies, envisioned) |
+| [`film-companion/`](./film-companion/) | Film Companion (proposed, working name, jgwill/Miadi#1309): a reading beside a finished chronicle film, with the concepts of the moment, sourced passages, what the film said and what holds now, private flags and the exact way back; the same passages read by a person's agent. Pilots: Episodes 583 and 596. Has an interactive mockup. The toolchain that builds it is in jgwill/miadi-orchestration-kit `rispecs/film-companion-toolchain/` |
 | [`github-app-installation/`](./github-app-installation/) | GitHub App installation webhook handler |
 | [`github-hooks/`](./github-hooks/) | GitHub hooks |
 | [`governance/`](./governance/) | NCP governance layers |
@@ -294,6 +313,7 @@ or its `00-` master. Layout: jgwill/llms-txt `llms-rispecs-layout.md`.
 | [`medicine-wheel/`](./medicine-wheel/) | Medicine Wheel ceremony specs (most moved to jgwill/medicine-wheel, see STATUS.md) |
 | [`memories/`](./memories/) | RAG vector store integration |
 | [`memory-spiral/`](./memory-spiral/) | Memory Spiral Architecture |
+| [`orpheus-exchange/`](./orpheus-exchange/) | What travels between Orpheus and a studio: one notice for a piece or a film, designed with Jerry's studio (Episode 548) |
 | [`research-participant/`](./research-participant/) | An external research assistant under its own accountable seat, named for what it offers (jgwill/Miadi#976) |
 | [`scenario-participation/`](./scenario-participation/) | People placed in a scenario under a role: a shared root, a route of one's own, corrections kept, a return nobody merges for them. Provisional name. Derived from the Episode 567 pilot |
 | [`memory-system/`](./memory-system/) | Project-scoped, cross-runtime memory: Claude Code evidence → Honcho (specification only, jgwill/Miadi#844) |

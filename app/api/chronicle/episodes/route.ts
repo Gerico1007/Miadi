@@ -12,11 +12,11 @@
 
 import {
   checkEpisodeNumber,
-  landEpisode,
   mintEpisode,
   previewAllocation,
   type LineageEdgeRequest,
 } from "@miadi/inquiry-weave";
+import { landWrittenCeremonyNote } from "@/lib/chronicle-vessel";
 import { requireApiAccess } from "@/lib/api-access";
 import { openReviewCeremony, PERSON_REQUIRED, reviewPerson } from "@/lib/review-ceremony";
 import { episodeAuthor, mainCircleNames, NO_AUTHOR, openEpisodeMainCircle, type MainCircleHold } from "@/lib/episode-main-circle";
@@ -54,7 +54,9 @@ const USAGE = {
       number: "optional; absent → allocated max+1 over disk ∪ origin/main ∪ wheel (never fills a hole)",
       date: "optional YYYY-MM-DD",
       status: "optional, default vessel",
-      lineage: [{ field: "continues_from | relates_to", to: "<ref>", relation: "<prose>", reverse: "<prose, optional>" }],
+      audience: "optional: community (default, people signed in to Miadi) or public (everyone). The answer says which, in audience and readBy",
+      openedAs: { branch: "made_again | starts_from | separate (chapter is refused: it takes no episode number)", of: "<ref>, for made_again and starts_from", reason: "why this branch holds, kept in episode.yaml" },
+      lineage: [{ field: "continues_from | branch_of | relates_to", to: "<ref>", relation: "<prose>", reverse: "<prose, optional>" }],
       inquiry: { artefact: "<directory name on the server's inquiry shelf>", issue: "owner/repo#n (optional)" },
       register: "default true",
       land: "default true (commit + push, path-limited to the vessel files)",
@@ -62,6 +64,7 @@ const USAGE = {
     },
     note: "a POST without `number` twice mints two episodes; when a retry is possible, GET ?allocate=1 first and POST with the number",
   },
+  "POST /api/chronicle/episodes/audience": "{ episodes: [<ref>], set?: community | public, because?, confirm?, dryRun? } without set, who can read each episode. Opening one to the public answers first with the files a visitor would see and a code to send back in confirm",
   "GET /api/chronicle/episodes/{ref}": "five-stage closing proof (public)",
   "POST /api/chronicle/episodes/{ref}/land": "commit + push the vessel files (recovery verb)",
   "POST /api/chronicle/episodes/{ref}/lineage": "{ field, to, relation, reverse?, land?, dryRun? }",
@@ -198,7 +201,16 @@ export async function POST(request: Request) {
       number: body.number === undefined || body.number === null ? undefined : (body.number as number),
       date: optionalString(body.date),
       status: optionalString(body.status),
+      audience: body.audience as string | undefined,
       lineage: lineageFromBody(body.lineage),
+      openedAs:
+        body.openedAs && typeof body.openedAs === "object"
+          ? {
+              branch: String((body.openedAs as Record<string, unknown>).branch ?? ""),
+              of: optionalString((body.openedAs as Record<string, unknown>).of) ?? ((body.openedAs as Record<string, unknown>).of as number | undefined),
+              reason: String((body.openedAs as Record<string, unknown>).reason ?? ""),
+            }
+          : undefined,
       inquiry,
       review,
       reviewRelation: optionalString(body.reviewRelation) ?? optionalString(body.relation),
@@ -242,14 +254,12 @@ export async function POST(request: Request) {
     if (!main) {
       main = { state: "owed", reason: "the episode is not on the wheel yet; POST …/register, then POST …/circle", names: mainCircleNames({ path: result.identity.name, number: result.identity.number, title }) };
     }
-    // The main ceremony's note is not one of the vessel files the mint lands, whether it was written
-    // inside a review's hold or after the mint, so it is landed now.
-    let mainLanding: Awaited<ReturnType<typeof landEpisode>> | null = null;
-    if (main.state !== "owed" && main.note?.written && optionalBoolean(body.land, true)) {
-      mainLanding = await landEpisode(doorContext(), result.identity.name, { subject: `ep${result.identity.number ?? ""}: the main circle opens (${main.circle.name})` }).catch(() => null);
-      if (!mainLanding?.ok) result.owedActions.push(`POST /api/chronicle/episodes/${result.identity.name}/land (the main ceremony's note)`);
-    }
-    return noStore({ ...result, mainCircle: main, ...(mainLanding ? { mainCircleLanding: mainLanding.landing } : {}) }, 201);
+    // The main circle may open after minting; land just its note in that case.
+    const mainLanding = main.state !== "owed"
+      ? await landWrittenCeremonyNote(result.identity.name, main.ceremony.id, main.note, `ep${result.identity.number ?? ""}: the main circle opens (${main.circle.name})`, optionalBoolean(body.land, true))
+      : { landing: null, owedActions: [] };
+    result.owedActions.push(...mainLanding.owedActions);
+    return noStore({ ...result, mainCircle: main, ...(mainLanding.landing ? { mainCircleLanding: mainLanding.landing } : {}) }, 201);
   } catch (error) {
     return errorResponse(error);
   }

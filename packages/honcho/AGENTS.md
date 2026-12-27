@@ -24,7 +24,7 @@ The code it will carry is live in the Miadi app (see *Seeds*).
    ceremony headline and link for each.
 3. **The surface.** The React panel that asks at a chosen reach and shows the answer, the
    closest words, and links to other ceremonies. React stays a peer dependency behind a
-   `./react` subpath, as `@miadi/ava8-react` and `@miadi/annotate-ui` do, so a server route
+   `./react` subpath, as `@miadi/orpheus-react` and `@miadi/annotate-ui` do, so a server route
    installs no React.
 4. **Later, when they are built:** the read and confirm side of conclusions written back to
    the wheel (see *Next surfaces*).
@@ -183,5 +183,5 @@ draws on a circle they do not sit in.
 ### Skills
 - `medicine-wheel-upstream-delivery` (`.claude/skills/`): the loop for any change to `@medicine-wheel/honcho`
 - `miadi-package-truth` (`skills/`): before writing this package's manifest
-- `dispatch-discipline` (`/etc/claude-code/skills/`): before briefing the eury seat
+- `dispatch-discipline` (jgwill/miadi-orchestration-kit `skills/`): before briefing the eury seat
 - `honcho-cli`, `honcho-memory`, `honcho-integration`: Honcho's own skills, for inspecting a workspace or a representation

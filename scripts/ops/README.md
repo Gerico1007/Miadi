@@ -10,6 +10,10 @@ those copies are now frozen provenance. **Make changes here.**
 | `miadi-refresh.sh` | :3335 only. Update first-party deps → install → build (if prod) → restart → health check. `--build-dir` builds in another checkout (opt-in) | mode-aware | none until build succeeds |
 | `miadi-lane-build.sh` | A lane's `next build` of its own worktree: host-wide lock, low priority, duration recorded | ✓ (the worktree) | none |
 | `miadi-build-lock.sh` | Sourced helper: the host-wide `next build` lock, `/run/lock/miadi/next-build.lock` | — | — |
+| `miadi-server-lock.sh` | Sourced helper: the lock a script holds while it stops, swaps or restarts `miadi-server`, `/run/lock/miadi/server-switch.lock` | — | — |
+| `miadi-watchdog.sh` | Run every two minutes by `miadi-watchdog.timer`: restarts :3335 when it is down, never because it was slow (see [The watchdog](#the-watchdog)). `--look` says what a run would do | ✗ | only when the site is down |
+| `miadi-watchdog-install.sh` | Puts `miadi-watchdog.sh` in service at `/etc/jgwill/`, keeps the present one beside it, and goes `back` to it. Needs root | ✗ | none |
+| `film-book.mjs` | Puts a film's book beside its film: `node scripts/ops/film-book.mjs <book.html> <the film's address>`. It opens at `/chronicle/film/<episode>/<name>/book`, for whoever may open the film. `--dry-run` says what it would do | — | none |
 | `miadi-build-record.mjs` | Appends one line per build to `~/.local/state/miadi-delivery/builds.jsonl` | — | — |
 | `miadi-quick-restart.sh` | Restart in current mode | ✗ | seconds |
 | `miadi-mode.sh` | Show or switch mode (`dev`/`prod`) | prod only | dev: seconds |
@@ -24,6 +28,7 @@ those copies are now frozen provenance. **Make changes here.**
 | `guard-workspace-publish.mjs` | `prepublishOnly` guard — aborts `npm publish` of a manifest still holding `workspace:` ranges | — | — |
 | `verify-published-deps.mjs` | Audits the **registry**: any published manifest with `workspace:` ranges or a pin that does not exist | — | — |
 | `miadi-doctor.mjs` | Security preflight: credential length/separation, `NEXT_PUBLIC_*` leaks, loopback bind, private stores outside view roots, env file modes, and the review annotator the service resolves (`plannotator-tui` with `--occurrence`, WARN otherwise). Names and lengths only, never values; exit 1 on FAIL (jgwill/Miadi#665) | ✗ | none |
+| `chronicle-visitor-read.mjs` | Reads every public chronicle route as a visitor, and exits 1 when an answer describes the host: an address, a private URL or an absolute path. Run it after a deploy that touches `app/api/chronicle/` (jgwill/Miadi#1361) | ✗ | none |
 | `miadi-data-backup.sh` | Archive `/srv/miadi` + `/srv/git` into `MIADI_BACKUP_DEST` daily and Dropbox weekly; `status`, `verify`, `reseal`, `restore`. Restore runbook: [`DISASTER-RECOVERY.md`](DISASTER-RECOVERY.md) (jgwill/Miadi#646) | ✗ | none |
 
 ## Moving to another computer
@@ -136,6 +141,44 @@ holds it, so a killed build leaves nothing to clean up.
 
 A `next build` typed by hand takes no lock. In a lane, use the script.
 
+## The watchdog
+
+`miadi-watchdog.sh` asks `/api/health` every two minutes (jgwill/Miadi#1021).
+
+| What it meets | What it does |
+|---|---|
+| an answer | writes how fast it was |
+| no answer at first, then one within 90 s | nothing: the site was slow |
+| nobody listening for 30 s in a row | restarts: the site is stopped |
+| no good answer for 90 s | restarts: the site is down |
+| the same, in any mode but `prod` | writes it, restarts nothing |
+| the same, while `miadi-refresh.sh` or `miadi-mode.sh dev` holds the server lock | leaves the server alone, and names the holder |
+
+After a restart it waits up to 90 s for the answer before it writes
+`[RECOVERED]` or `[CRITICAL]`. One cycle and 90 s is less than two cycles, so a
+site that is down is restarted within two.
+
+```bash
+tail /var/log/miadi-watchdog.log            # a line per run
+journalctl --user -u miadi-server -n 50     # a restart of the watchdog says its reason here
+scripts/ops/miadi-watchdog.sh --look        # ask now, change nothing
+node --test scripts/ops/miadi-watchdog.test.mjs
+```
+
+The timer runs the copy at `/etc/jgwill/miadi-watchdog.sh`, which root owns, so
+a change made here is in service once a person installs it:
+
+```bash
+sudo scripts/ops/miadi-watchdog-install.sh install   # keeps the present one as miadi-watchdog.previous.sh
+sudo scripts/ops/miadi-watchdog-install.sh back      # puts that one in service again
+scripts/ops/miadi-watchdog-install.sh status         # which one is in service
+```
+
+A script that swaps a build in, or changes the mode, sources
+`miadi-server-lock.sh` and calls `miadi_server_lock_acquire <its name>` before it
+stops the server. `miadi-refresh.sh` and `miadi-mode.sh` do. The other restart
+scripts do not: the watchdog waits 30 s before it calls a stopped server stopped.
+
 ## A lane's preview build
 
 A lane builds its own worktree, never the shared checkout, and serves it on its
@@ -194,12 +237,13 @@ On 2026-12-02 the same commit compiled in 66 min in the shared checkout and in
 3 min in a clean worktree (jgwill/Miadi#1178). So a refresh that builds now
 builds a clean checkout of the project dir's HEAD, `$MIADI_REFRESH_BUILD_DIR`
 (default `/a/ws/jgwill/Miadi/3335-build`). The refresh creates it, moves it to
-HEAD and discards what the previous refresh changed there, links `.env` and
-`.env.local`, and copies each package's `dist` from the project dir. Then it:
+HEAD and discards what the previous refresh changed there, and links `.env` and
+`.env.local`. Each package's `dist` there is the one a refresh built there. Then it:
 
 1. runs the dependency update and install in both trees, because the server runs
    on the project dir's `node_modules` and the build reads the build dir's;
-2. builds in the build dir, under the lock;
+2. builds in the build dir, under the lock: the packages that changed (next
+   section), then the site;
 3. refuses to go on when the two trees hold different Next versions, or when an
    external package the artifact links to is missing from the project dir;
 4. rewrites the build dir's path to the project dir's (Next writes it into
@@ -207,7 +251,10 @@ HEAD and discards what the previous refresh changed there, links `.env` and
 5. moves the artifact, without its cache, into the project dir as
    `.next-incoming`;
 6. stops the server, swaps `.next-incoming` in as `.next` and starts it, as it
-   does for a build made in place.
+   does for a build made in place;
+7. delivers the packages' newer `dist` to the project dir, where
+   `miadi-connector`, `miadi-receptions` and the site's own `mct` run from it. A
+   service that already runs keeps what it loaded until it is restarted.
 
 Every refusal comes before the stop, so it costs no downtime. The cache stays in
 the build dir, where the next build finds it.
@@ -219,6 +266,35 @@ leaves out. `--in-place` ships them, as every build did before 2026-12-02.
 Checked 2026-12-02: an artifact built in one worktree and moved into another by
 this option was served by `next start` from the second (`/api/health` 200, five
 pages 200, a static chunk 200).
+
+## The packages are built first
+
+The site reads its workspace packages from `packages/*/dist`, which git ignores.
+Before `next build`, the refresh runs `miadi-package-builds.mjs` in the checkout
+it builds in (jgwill/Miadi#1363). It builds each stale package, after the ones it
+depends on, and says why:
+
+```
+→ Building 8 of 69 packages before the site:
+  @miadi/inquiry-weave: src/index.ts is newer than its dist
+  @miadi/connector: built from @miadi/inquiry-weave
+  …
+```
+
+- **Stale** means a file under `src/` or `scripts/`, or a `tsconfig*.json`, is
+  newer than everything in `dist/`, or there is no `dist/`, or a workspace package
+  it depends on is rebuilt. The last one matters to the site: `@miadi/annotate-ui`
+  and `@miadi/attention-ui` ship a stylesheet they copy from another package.
+- **A package that does not build** stops the refresh before the site's build. The
+  mode flag and the server are untouched, the package keeps its earlier `dist`, and
+  the next refresh builds it again.
+- **Nothing changed**: the check takes under a second. A change in
+  `@miadi/inquiry-weave` rebuilds 8 packages, in `@miadi/episodic-memory-schema`
+  24, four at a time.
+
+After a merge, no `dist` has to be built by hand before a refresh.
+`node scripts/ops/miadi-package-builds.mjs --project <checkout>` does the same in
+any checkout. Test: `node --test scripts/ops/miadi-package-builds.test.mjs`.
 
 ## The build cache
 
@@ -393,17 +469,15 @@ The unit is `disabled` on eury, so `systemctl` does not start it at boot.
 
 ### Rebuilding on such a host
 
-`miadi-refresh.sh` does not rebuild workspace packages. After a merge, a stale
-`packages/*/dist` makes `next build` fail, so rebuild those first.
+A refresh that builds the site builds the packages that changed first ("The
+packages are built first", above), so nothing has to be rebuilt by hand.
 
 ```bash
 git status --short                # name what will ship
 pnpm install
-pnpm --filter "@miadi/<pkg>..." run build   # each stale package the app imports
 scripts/ops/miadi-refresh.sh --no-update
 scripts/verify-api-gate.sh        # FAIL=0
 ```
 
-A package is stale when a file under its `src/` is newer than everything in its
-`dist/`. `--no-update` ships what the checkout holds. Omit it to also take the
+`--no-update` ships what the checkout holds. Omit it to also take the
 newest first-party releases.

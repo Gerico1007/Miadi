@@ -9,6 +9,8 @@
  *                         stored as WebP 90 without metadata, with a record
  *                         beside it (?role=&alt=&caption=&origin=&tool=&made_by=…)
  *
+ * What a PUT or a POST writes is committed, and `landing` says so (jgwill/Miadi#1229).
+ *
  * Ref: jgwill/Miadi#653, jgwill/Miadi#735.
  */
 
@@ -29,10 +31,13 @@ import {
 } from "@miadi/episode-vessel";
 import { mayWrite } from "@/lib/api-access";
 import { identityOf } from "@/lib/identity";
+import { landDoorWrite } from "@/lib/chronicle-landing";
 import { dumpMediaRecord, prepareEpisodeImage, recordForUpload, storedNameCandidates } from "@/lib/chronicle-images";
 import { episodeHiddenFromRequest } from "@/lib/chronicle-audience";
+import { requestReadsExchange } from "@/lib/private-exchange";
 import {
   callerCapabilities,
+  isExchangeFile,
   isOutsideTheRoom,
   noStore,
   resolveEpisodeName,
@@ -106,6 +111,10 @@ export async function GET(request: Request, context: FilesRouteContext) {
     const inside = path.relative(path.join(/*turbopackIgnore: true*/ options.root, episode), resolved.path).split(path.sep).join("/");
     if (isOutsideTheRoom(inside) && !(await mayWrite(request))) {
       return noStore({ error: "not_in_the_room", message: "Ceremony notes and captures are not part of the episode room." }, 404);
+    }
+    // A drawing's marks are what a person and the seat said to each other (jgwill/Miadi#1367).
+    if (isExchangeFile(inside) && !(await requestReadsExchange(request))) {
+      return noStore({ error: "not_in_the_room", message: "A drawing's marks are read by people signed in." }, 404);
     }
     const kind = fileKind(resolved.path);
     const extension = path.extname(resolved.path).toLowerCase();
@@ -208,7 +217,7 @@ export async function PUT(request: Request, context: FilesRouteContext) {
       return noStore({ error: "not_permitted", message: "your role does not edit episode files" }, 403);
     }
 
-    let body: { content?: unknown; expectedRevision?: unknown };
+    let body: { content?: unknown; expectedRevision?: unknown; land?: unknown };
     try {
       body = await request.json();
     } catch {
@@ -222,7 +231,15 @@ export async function PUT(request: Request, context: FilesRouteContext) {
     }
 
     const written = writeEpisodeText(episode, file, body.content, body.expectedRevision, vesselOptions());
-    return noStore({ episode, file, ...written, editable: true, capabilities });
+    const landing = await landDoorWrite({
+      door: "PUT /api/chronicle/episodes/{ref}/files",
+      episode,
+      files: [file],
+      what: `${file} edited`,
+      by: (await identityOf(request).catch(() => null))?.person.name,
+      land: body.land,
+    });
+    return noStore({ episode, file, ...written, editable: true, capabilities, landing });
   } catch (error) {
     return vesselError(error);
   }
@@ -302,7 +319,15 @@ export async function POST(request: Request, context: FilesRouteContext) {
           ...vesselOptions(),
           recordText: dumpMediaRecord(record),
         });
-        return noStore({ episode, file: added, record, capabilities }, 201);
+        const landing = await landDoorWrite({
+          door: "POST /api/chronicle/episodes/{ref}/files/images",
+          episode,
+          files: [added.relativePath, `${added.relativePath}.yaml`],
+          what: `image ${added.relativePath}`,
+          by: identity?.person.name,
+          land: query.get("land") === "false" ? false : undefined,
+        });
+        return noStore({ episode, file: added, record, capabilities, landing }, 201);
       } catch (error) {
         if (error instanceof EpisodePathError && error.code === "EXISTS" && candidate !== candidates[candidates.length - 1]) continue;
         throw error;

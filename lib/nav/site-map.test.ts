@@ -95,7 +95,8 @@ test("a menu takes the columns what the viewer sees in it needs", () => {
   assert.equal(columnsOf(admin, "factory"), 3)
   assert.equal(columnsOf(admin, "admin"), 2)
   assert.equal(columnsOf(admin, "community"), 1)
-  assert.equal(columnsOf(person({ tier: "read" }), "factory"), 1)
+  // Uncommitted files (jgwill/Miadi#1229) made Factory five destinations for a reader.
+  assert.equal(columnsOf(person({ tier: "read" }), "factory"), 2)
   // Teachings (Episode 573) made Learn five destinations for a signed-in person, so it takes two columns.
   assert.equal(columnsOf(person({ tier: "read" }), "learn"), 2)
 })
@@ -107,6 +108,7 @@ test("a page belongs to the longest destination it sits under", () => {
   assert.equal(at("/c/admin/personas"), "/c/admin")
   assert.equal(at("/c/some-term"), "/c")
   assert.equal(at("/chronicle/563"), "/chronicle")
+  assert.equal(at("/chronicle/uncommitted"), "/chronicle/uncommitted")
   assert.equal(at("/admin/scan"), "/admin/scan")
   assert.equal(at("/admin"), "/admin")
   assert.equal(at("/"), null)
@@ -182,6 +184,6 @@ test("a visitor is known to be nobody; a token still being read and the trusted 
 })
 
 test("the routes drawn without the site's bars are the cockpits and the rooms, not their neighbours", () => {
-  for (const bare of ["/v", "/v/any/path", "/tide", "/pde/workbench", "/voice/room"]) assert.equal(isBareRoute(bare), true, bare)
-  for (const barred of ["/", "/voice", "/voice/room/more", "/pde", "/tide/docs", "/vault"]) assert.equal(isBareRoute(barred), false, barred)
+  for (const bare of ["/v", "/v/any/path", "/tide", "/pde/workbench", "/voice/room", "/chronicle/film/587/heard/book"]) assert.equal(isBareRoute(bare), true, bare)
+  for (const barred of ["/", "/voice", "/voice/room/more", "/pde", "/tide/docs", "/vault", "/chronicle/film", "/chronicle/film/587/heard", "/chronicle/books"]) assert.equal(isBareRoute(barred), false, barred)
 })

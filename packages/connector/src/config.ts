@@ -1,4 +1,6 @@
 import { resolveEnv } from "@miadi/inquiry-weave";
+import { DEFAULT_FILE_HOSTS, DEFAULT_MAX_BYTES } from "./delivery.js";
+import { DEFAULT_MEDIA_DOOR } from "./media.js";
 import { reviewToken } from "./reviews.js";
 
 export interface ConnectorConfig {
@@ -11,6 +13,12 @@ export interface ConnectorConfig {
   /** The address of Miadi that people open in a browser (links in answers): MIADI_PUBLIC_URL, else MIADI_URL_BASE, else miadiUrl. */
   miadiPublicUrl: string;
   reviewUrl: string;
+  /** The media door's public base, for the addresses a person opens (MIADI_MEDIA_DOOR_URL, jgwill/Miadi#1218). */
+  mediaDoorUrl?: string;
+  /** The hosts a client's file is read from (MIADI_DELIVERY_FILE_HOSTS, separated by commas; a leading dot takes the hosts under it). jgwill/Miadi#1390. */
+  deliveryFileHosts?: readonly string[];
+  /** The largest piece a client delivers (MIADI_DELIVERY_MAX_BYTES, default 100 MiB: what one request through the tunnel carries). */
+  deliveryMaxBytes?: number;
   reviewToken?: string;
   stateDir: string;
   /** The inquiry shelf research reports are saved on (MIADI_INQUIRY_DIR). */
@@ -39,6 +47,11 @@ function bounded(raw: string | undefined, fallback: number, min: number, max: nu
   return Math.min(max, Math.max(min, Math.round(n)));
 }
 
+function hostsOf(raw: string | undefined): readonly string[] {
+  const hosts = (raw ?? "").split(",").map((h) => h.trim().toLowerCase()).filter(Boolean);
+  return hosts.length ? hosts : DEFAULT_FILE_HOSTS;
+}
+
 export function configFromEnv(env: NodeJS.ProcessEnv = process.env): ConnectorConfig {
   const port = Number(env.MIADI_CONNECTOR_PORT || 3337);
   const shelf = resolveEnv({}, env);
@@ -51,6 +64,9 @@ export function configFromEnv(env: NodeJS.ProcessEnv = process.env): ConnectorCo
     // A host's own front, from /etc/miadi/miadi.env (miadi-config); never another host's address.
     miadiPublicUrl: (env.MIADI_PUBLIC_URL || env.MIADI_URL_BASE || miadiUrl).replace(/\/$/, ""),
     reviewUrl: (env.MIADI_REVIEW_BASE_URL || "https://miadi-review-service.vercel.app").replace(/\/$/, ""),
+    mediaDoorUrl: (env.MIADI_MEDIA_DOOR_URL || DEFAULT_MEDIA_DOOR).replace(/\/+$/, ""),
+    deliveryFileHosts: hostsOf(env.MIADI_DELIVERY_FILE_HOSTS),
+    deliveryMaxBytes: bounded(env.MIADI_DELIVERY_MAX_BYTES, DEFAULT_MAX_BYTES, 1, 5 * 1024 ** 3),
     reviewToken: reviewToken(env),
     stateDir: env.MIADI_CONNECTOR_STATE_DIR || "/srv/miadi/connector",
     inquiryRoot: shelf.inquiryRoot,

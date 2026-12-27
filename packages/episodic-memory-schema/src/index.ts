@@ -353,13 +353,23 @@ export {
   VERIFICATION_METHODS,
   FOLLOWUP_EVENTS,
   FOLLOWUP_STALE,
+  FOLLOWUPS_BORN_AT_REGISTRATION,
+  FOLLOWUP_BIRTH_PURPOSES,
   FOLLOWUP_GROUPS,
   followUpsOf,
   bornFollowUp,
   seedFollowUps,
+  bornAtRegistration,
+  unbornSegments,
+  bearAtRegistration,
   followUpAct,
   unblockOnResolve,
   groupFollowUps,
+  TAKE_UP_OUTCOMES,
+  TAKE_UP_WORDS,
+  TAKE_UP_LEAD,
+  takeUpRead,
+  takeUpCounts,
 } from "./screenwalk-portal.js"
 export type {
   PortalActor,
@@ -390,6 +400,10 @@ export type {
   CitableRegistration,
   FollowUpBirth,
   FollowUpActName,
+  TakeUp,
+  TakeUpOutcome,
+  TakeUpReading,
+  TakeUpRuling,
 } from "./screenwalk-portal.js"
 
 /**
@@ -581,6 +595,26 @@ export {
 export type { NotebookRef, NotebookSourceRef, EpisodeNotebookEntry, ObservedEpisodeNotebook } from "./episode-notebook.js"
 
 /**
+ * A chapter of an episode: the `chapters:` list in `episode.yaml`, joined with
+ * the files the segment grammar reads (jgwill/Miadi#1347).
+ */
+export {
+  CHAPTER_STATES,
+  CHAPTER_ENTRY_KEYS,
+  isChapterId,
+  chapterId,
+  chapterScriptFile,
+  chapterSlug,
+  chapterTitleFromText,
+  toEpisodeChapterEntry,
+  readChapterEntries,
+  readEpisodeChapters,
+  nextChapterNumber,
+  segmentsNamed,
+} from "./episode-chapter.js"
+export type { ChapterState, ChapterRelation, EpisodeChapterEntry, EpisodeChapter } from "./episode-chapter.js"
+
+/**
  * A prototype made from an episode — the `prototypes:` list in `episode.yaml`,
  * its `prototype:<slug>` node, and the rule that the editing address lives on
  * the node and never in the manifest (jgwill/Miadi#769, A2).
@@ -727,6 +761,13 @@ export {
   featuresDevelopedBy,
 } from "./episode-feature.js"
 export type { FeatureRef, FeatureRelation, EpisodeFeatureEntry } from "./episode-feature.js"
+
+/**
+ * The finished pieces an episode holds, films and music among them, from `film/<folder>/film.json` and the
+ * `media:` list in `episode.yaml` (jgwill/Miadi#1430).
+ */
+export { EPISODE_PIECE_KINDS, mediaDigest, pieceOfFilm, piecesOfMedia, readEpisodePieces } from "./episode-piece.js"
+export type { EpisodePiece, EpisodePieceKind, EpisodePieceSource, EpisodePieceVersion } from "./episode-piece.js"
 
 /**
  * What an episode holds, every kind in one list: a host offers, gates or

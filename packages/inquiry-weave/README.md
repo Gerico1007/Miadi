@@ -118,6 +118,11 @@ and commits and pushes the folder in the shelf's repository. The same owner savi
 bytes gets the folder already saved. The folder is woven into an episode afterwards like any
 other artefact. A `.weave.yaml` with no `visibility` reads as `private` (`artefactVisibility`).
 
+`visibility` says who sees the report through an app. On the host, the folder, its copy in an episode
+and every file a door lands are readable and writable by the group their parent folder belongs to
+(`openToGroup`), whatever the umask of the process that wrote them. Other accounts get nothing more.
+Git's own files follow the repository's setting: `git config core.sharedRepository group`.
+
 ## Give an artefact its issue, before any episode
 
 ```bash
@@ -223,6 +228,23 @@ mkepisode \
   -r "owner/repo#133"
 ```
 
+## Who can read an episode
+
+A new episode is read by people signed in to Miadi (`audience: community`).
+
+```bash
+inquiry-weave audience --episode 596,598
+inquiry-weave audience --episode 596,598 --set community --because "asked by the author"
+inquiry-weave audience --episode 548 --set public --because "its page post invites everyone"
+```
+
+The first command only reads: who can read each episode, and how many files a
+visitor sees. `--set` writes `episode.yaml`, commits it with the reason, and
+pushes. Opening an episode to the public takes two calls. The first writes
+nothing and lists the files a visitor would see, with a code. The second carries
+that code in `--confirm`. When the files changed in between, the code no longer
+holds and the list is shown again. The MCP tool is `chronicle_episode_audience`.
+
 ## Weave an issue that already exists
 
 ```bash
@@ -279,10 +301,35 @@ inquiry-weave lineage  --from <ref> --to <ref> --relation <sentence>
 inquiry-weave catalog  [--series <name>] [--json]
 inquiry-weave stories  [--stories-root <dir>] [--json]
 inquiry-weave resolve  <miadi-chronicle:...> [--verify] [--json]
+inquiry-weave land-files --door <who wrote them> --subject <text> [--by <name>] [--body <text>]
+                       [--json] -- <file>...
+inquiry-weave uncommitted [--json]
 ```
 
 Exit codes are `0` success, `1` operational failure, and `2` usage or identity
 resolution failure.
+
+`resolve` takes a chapter by its number, `miadi-chronicle://598/2`, by its name,
+`598/chapter-02`, and with a heading after it, `598/chapter-02#<heading>`. Its `path`
+is then the chapter's own text. A last number of three digits is an episode reached
+through another, `092/126` (DSL SPEC §15).
+
+## Files a tool wrote in the Chronicle
+
+`land-files` commits exactly the files it is given and pushes them on `main`. One landing runs at a time in a
+checkout, for every process and account of the host. A refused push is merged and pushed again, and a merge that
+conflicts is taken back. Raw recordings and ignored files are left out. What cannot be landed is kept as owed in the
+checkout's git folder, with the reason, and the next landing takes it first. The exit code is then `1`. With no file,
+the command only tries what is owed. `landWritten` is the same act for a program.
+
+`uncommitted` lists what the checkout holds that is not committed, the oldest first: since when, the account, and the
+door or session that wrote it when one is known. It changes nothing. `listUncommitted` returns the same list.
+
+## Private recordings
+
+`refusePrivateMedia(piece, places)` says why a file is not stored in the factory's media, or `null`. `@miadi/inquiry-weave/private-media` exports it alone, for a caller that needs nothing else. It refuses what is said to be anything but `rendering`, what is named as a take or under `captures/`, `ceremonies/` or `companion/`, and any file whose bytes are those of a recording kept there: same size, then same SHA-256, over the whole Chronicle. A folder whose name holds the word captures counts as `captures/`, and a file named as a take is compared wherever it lies.
+
+`privateMediaPlaces(env)` reads where the recordings are: `MIADI_CHRONICLE_ROOT`, and `MIADI_PRIVATE_MEDIA_DIRS` for more folders (absolute paths separated by a colon). Links are followed. When a folder cannot be read, the answer is a refusal with the code `not_compared`. Its `reason` is for a person and gives no path. Its `at` names the place, for the host's own log. A question reads thousands of folders, so check who asks first. Questions that come together share one reading.
 
 ## Relation records
 
@@ -370,6 +417,30 @@ note lands in the same commit. `mintEpisode({ review })` births an episode from 
 A mint dry run with a review reads it (a bad or missing review refuses), answers `review: null`
 because nothing is attached, and adds `wouldAttachReview`: the version it would pin, the relation,
 the node and edge ids, and what the live call would report for the ceremony.
+
+## A person, a circle and a screenwalk through MCP
+
+`inquiry-weave-mcp` does three more families of acts on the Miadi app, each
+through one tool:
+
+| tool | reads | changes |
+|---|---|---|
+| `chronicle_person` | who the account's token answers for; a person or an agent by name or id | nothing |
+| `chronicle_circle` | the circles; one with its members and ceremonies; a ceremony with its turns and diary | opens a circle or a ceremony, seats or removes a member, speaks, writes a diary entry, closes |
+| `chronicle_screenwalk` | the registered walks; one with its follow-ups and its review | moves a follow-up, adds one, publishes the review |
+
+They send the account's own token (`MIADI_ACCOUNT_TOKEN`, else
+`MIADI_PERSON_TOKEN`) to `MIADI_INQUIRY_API_BASE`, and never the writer token. A
+seat that is another agent than its account puts its token in `MIADI_SEAT_TOKEN`,
+which goes first.
+The app decides what that person may do, and each change answers with their name.
+
+A change of who can read or do something takes two calls. The first writes
+nothing and says what will change, under whose name, with a code. The second
+carries the code in `confirm`. When what was shown changed in between, it is
+shown again. An agent whose token is its own speaks and writes its diary in one
+call by giving its name in `as`. When the token answers for a human, those are shown first too, and an act
+on a screenwalk names the agent in `agent`.
 
 ## A person's address
 

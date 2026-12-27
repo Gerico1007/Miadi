@@ -20,7 +20,8 @@
  * - once the person presses play or stop, the waiting sequence is over.
  *
  * Everything reaches the service through `/api/chronicle/companion/` (the room's proxy to
- * phone-capture), each request naming the room's episode; a reply is never posted here.
+ * phone-capture), each request naming the room's episode; a reply is never posted here. With a
+ * `ceremony`, the conversation read and the take recorded are that ceremony's (jgwill/Miadi#1197).
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react"
@@ -39,7 +40,6 @@ import {
 } from "@miadi/stateloom-react"
 
 export const COMPANION_BASE = "/api/chronicle/companion/"
-const WHO = "Mia"
 const AUTOPLAY_KEY = "miadi.diagrams.companion.autoplay"
 
 function readLocal(key: string): string | null {
@@ -58,10 +58,16 @@ function writeLocal(key: string, value: string): void {
   }
 }
 
-/** A companion address with the room's episode on it, which the proxy requires. */
-export function withEpisode(url: string, episode: string): string {
-  if (!url.startsWith(COMPANION_BASE) || /[?&]episode=/.test(url)) return url
-  return `${url}${url.includes("?") ? "&" : "?"}episode=${encodeURIComponent(episode)}`
+/** What is answered per ceremony: the conversation, a take with its parts, and the voice of a reply said there. */
+const OF_A_CEREMONY = /^(?:thread|takes|takes\/part|replies\/.+)(?:\?|$)/
+
+/** A companion address with the room's episode on it, which the proxy requires, and the ceremony the dock shows. */
+export function withEpisode(url: string, episode: string, ceremony?: string): string {
+  if (!url.startsWith(COMPANION_BASE)) return url
+  const add = (to: string, name: string, value: string) =>
+    new RegExp(`[?&]${name}=`).test(to) ? to : `${to}${to.includes("?") ? "&" : "?"}${name}=${encodeURIComponent(value)}`
+  const named = add(url, "episode", episode)
+  return ceremony && OF_A_CEREMONY.test(url.slice(COMPANION_BASE.length)) ? add(named, "ceremony", ceremony) : named
 }
 
 const when = (iso: string) => {
@@ -76,6 +82,10 @@ const EMPTY: ThreadSnapshot = { episode: null, items: [], presence: null, waitin
 
 export interface RoomCompanionProps {
   episode: string
+  /** The ceremony whose conversation the dock shows and records into. Absent: the episode's whole conversation. */
+  ceremony?: string
+  /** The companion's name, as the dock says it. */
+  who?: string
   stage: Pick<UseStage, "present" | "stop" | "shown">
   /** What the board shows, read at Record: kept with the take as its canvas context. */
   context: () => Record<string, unknown> | null
@@ -88,7 +98,7 @@ export interface RoomCompanionProps {
   style?: CSSProperties
 }
 
-export function RoomCompanion({ episode, stage, context, open, onOpenChange, narrow, theme, className, style }: RoomCompanionProps) {
+export function RoomCompanion({ episode, ceremony, who = "Mia", stage, context, open, onOpenChange, narrow, theme, className, style }: RoomCompanionProps) {
   const [autoplay, setAutoplayState] = useState(true)
   const [rec, setRec] = useState<RecorderSnapshot>(IDLE)
   const [thread, setThread] = useState<ThreadSnapshot>(EMPTY)
@@ -129,8 +139,8 @@ export function RoomCompanion({ episode, stage, context, open, onOpenChange, nar
   const voice = useMemo(() => browserVoice({ recordings: true, speech: false }), [])
   // Every request names the room's episode, so the proxy can hold it to the room.
   const roomFetch = useMemo<typeof fetch>(
-    () => (input, init) => fetch(typeof input === "string" ? withEpisode(input, episode) : input, init),
-    [episode],
+    () => (input, init) => fetch(typeof input === "string" ? withEpisode(input, episode, ceremony) : input, init),
+    [episode, ceremony],
   )
 
   const setPlaying = (id: string | null) => {
@@ -148,10 +158,10 @@ export function RoomCompanion({ episode, stage, context, open, onOpenChange, nar
       // A reply that walks the diagram needs the board: on a phone the dock folds to its button.
       if (reply.steps?.length && narrowRef.current) openRef.current(false)
       const more = queue.current.length
-      setNotice(more ? `${more} more of ${WHO}'s replies wait after this one.` : null)
-      const tour = replyTour(reply, COMPANION_BASE, WHO)
-      tour.steps = tour.steps.map((s) => (s.audio ? { ...s, audio: withEpisode(s.audio, episode) } : s))
-      const done = await stageRef.current.present(tour, { voice, origin: WHO, from })
+      setNotice(more ? `${more} more of ${who}'s replies wait after this one.` : null)
+      const tour = replyTour(reply, COMPANION_BASE, who)
+      tour.steps = tour.steps.map((s) => (s.audio ? { ...s, audio: withEpisode(s.audio, episode, ceremony) } : s))
+      const done = await stageRef.current.present(tour, { voice, origin: who, from })
       // Another reply took the stage from this one: that play owns what follows.
       if (sequence !== playSequence.current || playingRef.current !== reply.id) return
       setPlaying(null)
@@ -165,7 +175,7 @@ export function RoomCompanion({ episode, stage, context, open, onOpenChange, nar
       if (next && !busy(recRef.current.state)) void playRef.current(next)
       else if (next) queue.current.unshift(next)
     },
-    [voice, episode],
+    [voice, episode, ceremony, who],
   )
   useEffect(() => {
     playRef.current = play
@@ -182,13 +192,13 @@ export function RoomCompanion({ episode, stage, context, open, onOpenChange, nar
       if (!queue.current.some((r) => r.id === id)) queue.current.push(reply)
       setNotice(
         busy(recRef.current.state)
-          ? `${WHO} replied at ${when(reply.at)}. Her voice waits until you have sent your take.`
-          : `${WHO} replied again at ${when(reply.at)}. It plays when this one ends.`,
+          ? `${who} replied at ${when(reply.at)}. Her voice waits until you have sent your take.`
+          : `${who} replied again at ${when(reply.at)}. It plays when this one ends.`,
       )
       return
     }
     void playRef.current(reply)
-  }, [])
+  }, [who])
 
   // The recorder and the conversation live as long as the board.
   useEffect(() => {
@@ -262,7 +272,7 @@ export function RoomCompanion({ episode, stage, context, open, onOpenChange, nar
     const reply = threadRef.current?.getSnapshot().items.find((i): i is CompanionReply => i.kind === "reply" && i.id === id)
     if (!reply) return
     if (busy(recRef.current.state)) {
-      setNotice(`Send your take first. Then play ${WHO}'s reply.`)
+      setNotice(`Send your take first. Then play ${who}'s reply.`)
       return
     }
     queue.current = []
@@ -288,7 +298,7 @@ export function RoomCompanion({ episode, stage, context, open, onOpenChange, nar
     <CompanionDock
       open={open}
       onOpenChange={onOpenChange}
-      who={WHO}
+      who={who}
       episode={episode}
       presence={thread.presence}
       recorder={rec}
@@ -296,7 +306,7 @@ export function RoomCompanion({ episode, stage, context, open, onOpenChange, nar
       items={thread.items}
       unheard={unheard}
       playing={playing}
-      playingStep={playing && stage.shown?.origin === WHO ? stage.shown.index : null}
+      playingStep={playing && stage.shown?.origin === who ? stage.shown.index : null}
       onPlay={onPlay}
       onStop={onStop}
       onFeedback={(id, value) => {

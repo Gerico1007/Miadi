@@ -12,6 +12,7 @@
  */
 import { z } from "zod";
 import { citationStyleSchema, DEFAULT_CITATION_STYLE, researchBibliographySchema, researchReportTemplate } from "@miadi/research-report";
+import { proofWithoutHost } from "@miadi/inquiry-weave";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { AuthInfo } from "@modelcontextprotocol/sdk/server/auth/types.js";
 import type { ConnectorConfig } from "./config.js";
@@ -22,6 +23,7 @@ import { reviewIdOf, videoIdOf } from "./reviews.js";
 import type { JsonFile, Ledger } from "./store.js";
 import type { OAuthState } from "./oauth.js";
 import { SCOPE_APPROVE, SCOPE_CONTRIBUTE } from "./oauth.js";
+import { DeliveryRefusal, type ClientFile, type DeliveryTarget } from "./delivery.js";
 import type { MiadiPerson } from "./people.js";
 import {
   CIRCLES,
@@ -35,9 +37,11 @@ import {
   type RecordKind,
 } from "./records.js";
 import { VERSION } from "./version.js";
+import { DEFAULT_MEDIA_DOOR, filmOf, isFilmRecord, piecesOf, type Film } from "./media.js";
 import {
   AlreadyDecided,
   DECISIONS,
+  noteRequired,
   DecisionConflict,
   KIND_LABELS,
   ModelFloorUnmet,
@@ -300,6 +304,7 @@ function wrap<A>(fn: (args: A, extra: Extra) => Promise<unknown>) {
     } catch (error) {
       if (error instanceof ToolRefusal) return fail({ error: error.code, message: error.message, ...(error.detail ? { detail: error.detail } : {}) });
       if (error instanceof ScreenwalkRefusal) return fail({ error: error.code, message: error.message, ...(error.detail ? { detail: error.detail } : {}) });
+      if (error instanceof DeliveryRefusal) return fail({ error: error.code, message: error.message, ...(error.detail ? { detail: error.detail } : {}) });
       if (error instanceof UploadRefusal) return fail({ error: "invalid_upload", message: error.message });
       if (error instanceof FileRefusal) return fail({ error: error.code, message: error.message });
       if (error instanceof MiadiError) {
@@ -1203,25 +1208,37 @@ export function registerTools(server: McpServer, ctx: ToolContext): { tools: str
     }),
   );
 
+  /**
+   * The five stages as Miadi's episode door proves them (GET /api/chronicle/episodes/<ref>), without the
+   * host's paths, commands and private network addresses, which a client agent cannot use (jgwill/Miadi#1267). The cleaning is the
+   * one Miadi's own door uses for a visitor (jgwill/Miadi#1361). Miadi's refusal is kept as it answers.
+   */
+  const episodeStages = (status: any) => {
+    if (!Array.isArray(status?.closing)) return status;
+    return { all_proven: status.ok === true, proofs: proofWithoutHost(status.closing) };
+  };
+
   server.registerTool(
     "get_evidence",
     {
       title: "What an episode holds as evidence",
       description:
-        "For one Chronicle episode: its files by name, its screenwalks, the reviews it holds with their versions, and the connector records that cite it. Captures other than screenwalks are not listed by Miadi yet.",
+        "For one Chronicle episode: its five stages (created, committed, pushed, registered, receipt verified), each proven or not with what was observed, its files by name, its screenwalks, the reviews it holds with their versions, and the connector records that cite it. Captures other than screenwalks are not listed by Miadi yet.",
       inputSchema: { episode: z.string().min(1).describe("miadi-chronicle://<n>, an episode number or its folder.") },
       annotations: READ,
     },
     wrap(async ({ episode }: { episode: string }, extra) => {
       const { person } = who(extra);
       const ref = episodeRef(episode);
-      const [files, screenwalks, epReviews] = await Promise.all([
+      const [status, files, screenwalks, epReviews] = await Promise.all([
+        miadi.get(person.token, `/api/chronicle/episodes/${ref}`).catch(asState),
         miadi.get(person.token, `/api/chronicle/episodes/${ref}/files`).catch(asState),
         miadi.get(person.token, `/api/chronicle/episodes/${ref}/screenwalks`).catch(asState),
         miadi.get(person.token, `/api/chronicle/episodes/${ref}/reviews`).catch(asState),
       ]);
       return {
         episode: decodeURIComponent(ref),
+        stages: episodeStages(status),
         files: withReadRefs(files),
         screenwalks,
         reviews: epReviews,
@@ -1484,6 +1501,48 @@ export function registerTools(server: McpServer, ctx: ToolContext): { tools: str
         ({ episode, path } = parsed);
       }
       return readEpisodeFile(person, { ...a, episode, path });
+    }),
+  );
+
+  // ── the media of an episode (jgwill/Miadi#1390) ──
+
+  server.registerTool(
+    "list_episode_media",
+    {
+      title: "The films and media of an episode",
+      description:
+        "The finished media one Chronicle episode holds, read as you through Miadi: its films with their versions, which version is in force and which are stored, and the other pieces it lists, each with the address a person opens (open). Give the person that address: it opens in their browser once they are signed in to Miadi, and it does not expire. A film's open follows the version in force; a version's own open stays on that version. A version with stored false has no address: its file is only where it was made. Recordings of people, captures and ceremony files are never listed here.",
+      inputSchema: { episode: z.string().min(1).describe("miadi-chronicle://<n>, an episode number or its folder.") },
+      annotations: READ,
+    },
+    wrap(async ({ episode }: { episode: string }, extra) => {
+      const { person } = who(extra);
+      const listing: any = await miadi.get(person.token, `/api/chronicle/episodes/${checkedEpisodeRef(episode)}/files`);
+      const folder = typeof listing?.episode?.path === "string" ? (listing.episode.path as string) : null;
+      if (!folder) throw new ToolRefusal("not_found", `No episode answers to ${episode}.`);
+      const number: number | null = typeof listing.episode.number === "number" ? listing.episode.number : episodeNumberOf(folder);
+      const door = config.mediaDoorUrl ?? DEFAULT_MEDIA_DOOR;
+      const text = async (path: string) => (await readEpisodeFile(person, { episode: folder, path, max_bytes: MAX_TEXT_BYTES })).text;
+      // What could not be read is named: an empty list must mean the episode holds none.
+      const unread: { file: string; why: string }[] = [];
+      const read = async <T,>(path: string, of: (content: string) => T): Promise<T | undefined> => {
+        try {
+          return of(await text(path));
+        } catch (error) {
+          unread.push({ file: path, why: error instanceof Error ? error.message : String(error) });
+          return undefined;
+        }
+      };
+      const records = (Array.isArray(listing.files) ? listing.files : []).map((f: any) => String(f?.relativePath)).filter(isFilmRecord).sort() as string[];
+      const films = (await Promise.all(records.map((path) => read(path, (t) => filmOf(t, fileRef(number ?? folder, path), { door, episode: number }))))).filter((f): f is Film => f !== undefined);
+      const media = (await read("episode.yaml", (t) => piecesOf(t, { door, episode: number, films }))) ?? [];
+      return {
+        episode: { ref: number === null ? `chronicle:${folder}` : `miadi-chronicle://${number}`, number, folder, title: typeof listing.episode.title === "string" ? listing.episode.title : null },
+        films,
+        media,
+        ...(unread.length ? { unread } : {}),
+        opens_for: "A person signed in to Miadi. The media door asks a browser that is not signed in to sign in first.",
+      };
     }),
   );
 
@@ -1898,6 +1957,8 @@ export function registerTools(server: McpServer, ctx: ToolContext): { tools: str
           : {}),
         // Where the request stands, in the words every surface uses (jgwill/Miadi#889).
         projection,
+        // An approved delivery that waits for its file: how whoever asked brings it (jgwill/Miadi#1390).
+        ...(ctx.approval?.deliveries?.howToBring(r) ? { bring_the_file: ctx.approval.deliveries.howToBring(r) } : {}),
         // Plain words and plain links, so a client that draws no card still shows where the request stands (jgwill/Miadi#995).
         ...(projection ? { summary: `${projection.label}. ${projection.lines.join(" ")}`.trim() } : {}),
         links: {
@@ -4477,6 +4538,189 @@ export function registerTools(server: McpServer, ctx: ToolContext): { tools: str
     }),
   );
 
+  // ── an episode, asked for from a seat with no host (jgwill/Miadi#1267) ─
+
+  server.registerTool(
+    "request_episode_mint",
+    {
+      title: "Request a new Chronicle episode",
+      description:
+        "Ask that a new Chronicle episode be started, through Miadi's episode door, which writes its folder, its manifest and its card on the wheel. Look first for an episode that already holds this work: a next step of it is a chapter there, asked for with propose_work. To start one from a folder on the inquiry shelf, use request_inquiry_episode. Waits for a person's approval, and runs once as them.",
+      inputSchema: {
+        title: z.string().trim().min(1).max(200),
+        goal: z.string().trim().min(1).max(2000).describe("What will exist when the episode is done, in one or two sentences."),
+        references: z.array(z.string().trim().min(1).max(500)).min(1).max(20).describe("What the episode starts from: owner/repo#n, a URL, or a Miadi address. The first owner/repo#n becomes its source issue."),
+        ...base,
+      },
+      annotations: WRITE,
+    },
+    wrap(async (a: any, extra) => {
+      const { person, auth } = who(extra);
+      requireContribute(auth);
+      const r = append("episode_request", person, auth, {
+        circle: "continuity",
+        refs: a.references,
+        intention: a.intention,
+        role: a.role,
+        idempotency_key: a.idempotency_key ?? `mint:${a.title}`,
+        approval_state: "awaiting_approval",
+        body: { operation: "mint", title: a.title, goal: a.goal },
+      });
+      return { ...r, approval_url: approvalUrl(r.id) };
+    }),
+  );
+
+  server.registerTool(
+    "request_episode_lineage",
+    {
+      title: "Request that two episodes be related",
+      description:
+        "Ask that one Chronicle episode be related to another, with the sentence that says why, through Miadi's episode door, which writes both the manifest and the wheel. The sentence is read from either episode, so it must be true from both. Waits for a person's approval, and runs once as them. link_records relates records in the connector's own ledger, not episodes.",
+      inputSchema: {
+        from: z.string().min(1).describe("The episode whose manifest receives the relation: miadi-chronicle://<n>, a number or a folder."),
+        to: z.string().min(1).describe("The other episode, written the same ways."),
+        relation: z.string().trim().min(1).max(1000).describe("The sentence saying why they are related."),
+        kind: z.enum(["relates_to", "continues_from"]).default("relates_to").describe("continues_from when `from` carries on what `to` began."),
+        both_ways: z.boolean().default(true).describe("Write the relation in the other episode's manifest too."),
+        ...base,
+      },
+      annotations: WRITE,
+    },
+    wrap(async (a: any, extra) => {
+      const { person, auth } = who(extra);
+      requireContribute(auth);
+      const [from, to] = [a.from, a.to].map((e) => decodeURIComponent(checkedEpisodeRef(e)));
+      if (from === to) throw new ToolRefusal("invalid_input", "Name two different episodes.");
+      const r = append("episode_request", person, auth, {
+        circle: "continuity",
+        refs: [`miadi-chronicle://${from}`, `miadi-chronicle://${to}`],
+        intention: a.intention,
+        role: a.role,
+        idempotency_key: a.idempotency_key ?? `lineage:${from}:${a.kind}:${to}`,
+        approval_state: "awaiting_approval",
+        body: { operation: "lineage", episode: from, to, field: a.kind, relation: a.relation, both_ways: a.both_ways },
+      });
+      return { ...r, approval_url: approvalUrl(r.id) };
+    }),
+  );
+
+  // ── a finished piece into an episode, from a person's client (jgwill/Miadi#1390) ──
+
+  const fileField = z
+    .object({ download_url: z.string().min(1).max(8192), file_id: z.string().min(1).max(500), mime_type: z.string().max(200).optional(), file_name: z.string().max(300).optional() })
+    .optional()
+    .describe("The file, when your client hands files to tools. Leave it out when you hold the file on a machine: state sha256, bytes and mime_type instead.");
+  const deliveriesOf = () => {
+    if (!ctx.approval?.deliveries) throw new ToolRefusal("not_implemented", "This connector delivers no media.");
+    return ctx.approval.deliveries;
+  };
+
+  server.registerTool(
+    "request_media_delivery",
+    {
+      title: "Ask that a finished piece be delivered to an episode",
+      description:
+        "Ask that one finished piece (a film's version, a song, an image, a PDF) be stored for one Chronicle episode and named in its record. Nothing is stored now: the request keeps the title, type, size and SHA-256, and a person decides on its card. Give the file, or on a machine state its sha256, bytes and mime_type. After the approval the file is read again; when that fails, or when you stated a digest, bring it with deliver_media or with PUT, as get_run_result says (bring_the_file). A film's version must already be listed in its film.json. A recording of a person, a take, a capture or a file of a ceremony is not delivered here. At most 100 MiB.",
+      inputSchema: {
+        episode: z.string().min(1).describe("miadi-chronicle://<n>, an episode number or its folder."),
+        title: z.string().trim().min(1).max(200).describe("The piece's title, on one line, as the episode shows it."),
+        nature: z.literal("rendering").describe("rendering: a finished piece. Nothing else is delivered here."),
+        file: fileField,
+        sha256: z.string().regex(/^[0-9a-fA-F]{64}$/).optional().describe("The file's SHA-256, when no file is given."),
+        bytes: z.number().int().positive().optional().describe("The file's size in bytes, when no file is given."),
+        mime_type: z.string().max(200).optional().describe("audio/mpeg, video/mp4, image/png and so on. Needed when no file is given."),
+        file_name: z.string().max(300).optional().describe("The file's name, when no file is given."),
+        name: z.string().regex(/^[a-z0-9][a-z0-9-]{0,79}$/).optional().describe("A short name the piece opens by: lowercase letters, digits and hyphens. Not with film."),
+        film: z.string().min(1).max(200).optional().describe("The film's name, when the piece is a version of a film this episode made (list_episode_media lists them)."),
+        version: z.string().regex(/^v\d{1,3}$/).optional().describe("The film's version, v3. Needed with film."),
+        seconds: z.number().positive().max(86400).optional().describe("How long it plays."),
+        made_with: z.string().max(200).optional().describe("What made it."),
+        ...base,
+      },
+      annotations: WRITE,
+      _meta: { "openai/fileParams": ["file"] },
+    },
+    wrap(async (a: any, extra) => {
+      const { person, auth } = who(extra);
+      requireContribute(auth);
+      const deliveries = deliveriesOf();
+      if (Boolean(a.film) !== Boolean(a.version)) throw new ToolRefusal("invalid_input", "A film's version is named by both film and version.");
+      if (a.film && a.name) throw new ToolRefusal("invalid_input", "A film's version opens by the film's own name. Leave name out.");
+      const target: DeliveryTarget = a.film ? { kind: "film_version", film: a.film, version: a.version } : { kind: "piece", ...(a.name ? { name: a.name } : {}) };
+      const file = a.file as ClientFile | undefined;
+      if (!file && !(a.sha256 && a.bytes && a.mime_type)) throw new ToolRefusal("invalid_input", "Give the file, or its sha256, bytes and mime_type.");
+      // The episode is found first, as the person: nothing is read for one they may not see.
+      const listing: any = await miadi.get(person.token, `/api/chronicle/episodes/${checkedEpisodeRef(a.episode)}/files`);
+      const folder = typeof listing?.episode?.path === "string" ? (listing.episode.path as string) : null;
+      if (!folder) throw new ToolRefusal("not_found", `No episode answers to ${a.episode}.`);
+      const number: number | null = typeof listing.episode.number === "number" ? listing.episode.number : episodeNumberOf(folder);
+      const read = file ? await deliveries.describe(file) : undefined;
+      if (read && a.sha256 && a.sha256.toLowerCase() !== read.sha256) throw new ToolRefusal("digest_mismatch", "The file given does not have the sha256 stated.");
+      const file_name = file?.file_name ?? a.file_name;
+      const piece = {
+        target,
+        title: a.title,
+        sha256: read?.sha256 ?? a.sha256.toLowerCase(),
+        bytes: read?.bytes ?? a.bytes,
+        mime_type: String(file?.mime_type ?? a.mime_type ?? read?.mime ?? "").split(";")[0].trim().toLowerCase(),
+        nature: "rendering",
+        ...(file_name ? { file_name } : {}),
+      };
+      let plan: any;
+      try {
+        plan = await miadi.post(person.token, `/api/chronicle/episodes/${encodeURIComponent(folder)}/media`, { ...piece, dry_run: true });
+      } catch (error) {
+        const said = error instanceof MiadiError ? (error.body as { error?: unknown; message?: unknown } | null) : null;
+        if (error instanceof MiadiError && error.status > 0 && typeof said?.message === "string") throw new ToolRefusal(String(said.error ?? "miadi_error"), said.message);
+        throw error;
+      }
+      const ref = number === null ? `chronicle:${folder}` : `miadi-chronicle://${number}`;
+      if (plan.already) return { state: "already_in_the_episode", episode: ref, address: plan.address, open: plan.open, note: "The episode already holds this very file there. Nothing was asked." };
+      const r = append("media_delivery_request", person, auth, {
+        circle: "continuity",
+        refs: [ref],
+        intention: a.intention,
+        role: a.role,
+        idempotency_key: a.idempotency_key ?? `media:${folder}:${JSON.stringify(target)}:${piece.sha256}`,
+        approval_state: "awaiting_approval",
+        body: {
+          episode: String(number ?? folder),
+          ...piece,
+          record: plan.record,
+          opens_at: plan.open,
+          visitors: plan.visitors === true,
+          ...(a.seconds ? { seconds: a.seconds } : {}),
+          ...(a.made_with ? { made_with: a.made_with } : {}),
+          // Where the file was read and when it answered, never its address.
+          ...(read ? { file_read: { host: read.host, answered_at: read.answered_at } } : {}),
+        },
+      });
+      if (file) deliveries.remember(r.id, file.download_url);
+      return {
+        ...r,
+        approval_url: approvalUrl(r.id),
+        next_action: file ? "Call show_decisions. After the approval, get_run_result says whether the file was read or whether deliver_media must bring it again." : "Call show_decisions. After the approval, get_run_result says how to send the file (bring_the_file).",
+      };
+    }),
+  );
+
+  server.registerTool(
+    "deliver_media",
+    {
+      title: "Bring the file of an approved delivery",
+      description:
+        "Bring the file of a delivery you asked for with request_media_delivery, once a person approved it and get_run_result says it waits for the file. Give the same file. It is stored only when its size and SHA-256 are the approved ones, then the episode's record names it and you get the address the person opens. Bringing it twice changes nothing. Without a file it answers how to send one from a machine.",
+      inputSchema: { request_id: z.string().min(1).max(200).describe("media_delivery_request:<id>"), file: fileField },
+      annotations: WRITE,
+      _meta: { "openai/fileParams": ["file"] },
+    },
+    wrap(async (a: any, extra) => {
+      const { person, auth } = who(extra);
+      requireContribute(auth);
+      return deliveriesOf().fromAddress(a.request_id, person, (a.file as ClientFile | undefined)?.download_url);
+    }),
+  );
+
   // ── decisions inside the conversation ─────────────────────────────────
 
   const titleOf = (r: ConnectorRecord): string => {
@@ -4596,7 +4840,7 @@ export function registerTools(server: McpServer, ctx: ToolContext): { tools: str
     {
       title: "Record the person's decision from a card",
       description:
-        "Called by the decisions card when the person clicks Approve, Approve with my changes, Send back or Decline. Requires the card's decision token, which the assistant does not receive.",
+        "Called by the decisions card when the person clicks Approve, Approve with my changes, Send back, Decline or, for a Mission, Done outside this request (instructions say where the work was done; nothing runs). Requires the card's decision token, which the assistant does not receive.",
       inputSchema: {
         record_id: z.string().min(1),
         decision: z.enum(DECISIONS),
@@ -4642,8 +4886,8 @@ export function registerTools(server: McpServer, ctx: ToolContext): { tools: str
         if ("refusal" in fields) throw new ToolRefusal(fields.refusal.code, fields.refusal.message, fields.refusal.permitted ? { permitted: fields.refusal.permitted } : undefined);
         if (fields.routing && a.decision !== "approve_with_changes") throw new ToolRefusal("fields_need_changes", "A field the person set changes the request: decide it with approve_with_changes.");
         const routing = fields.routing;
-        if (r.approval_state === "awaiting_approval" && !isBeingDecided(r.id) && ((a.decision === "approve_with_changes" && !routing) || a.decision === "request_revision") && !instructions) {
-          throw new ToolRefusal("instructions_required", a.decision === "request_revision" ? "Say what to revise." : "Write the changes to apply, or set one of the fields.");
+        if (r.approval_state === "awaiting_approval" && !isBeingDecided(r.id) && ((a.decision === "approve_with_changes" && !routing) || noteRequired(a.decision)) && !instructions) {
+          throw new ToolRefusal("instructions_required", noteRequired(a.decision) ?? "Write the changes to apply, or set one of the fields.");
         }
         if (approving && starts && !routing?.account) {
           const why = accountRefusedNow(r, person, starts, planOf(person.id));
@@ -4695,7 +4939,9 @@ export function registerTools(server: McpServer, ctx: ToolContext): { tools: str
             ? `Approved by ${(receipt.decided_by as { name?: string } | undefined)?.name ?? person.name}. ${receipt.outcome === "failed" ? "Running it failed; see the receipt." : `Outcome: ${String(receipt.outcome ?? "recorded").replace(/_/g, " ")}.`}`
             : decision === "revision_requested"
               ? `Sent back for revision by ${(receipt.decided_by as { name?: string } | undefined)?.name ?? person.name}.`
-              : `Declined by ${(receipt.decided_by as { name?: string } | undefined)?.name ?? person.name}.`);
+              : receipt.decision === "done_elsewhere"
+                ? `Done outside this request, as ${(receipt.decided_by as { name?: string } | undefined)?.name ?? person.name} decided. Nothing ran.`
+                : `Declined by ${(receipt.decided_by as { name?: string } | undefined)?.name ?? person.name}.`);
         const out = { record_id: r.id, version: versionOf(r), decision, state, summary, receipt, projection, ...(replayed ? { replayed: true } : {}) };
         return { structuredContent: out, content: [{ type: "text" as const, text: JSON.stringify(out, null, 2) }] };
       } catch (error) {
@@ -4768,6 +5014,9 @@ export const TOOL_STATUS: Record<string, string> = {
   search_sessions: "live, Miadi write tier (searched on Miadi's host; the read stops at 20 s and names what it left)",
   get_evidence: "live",
   read_episode_file: "live (Miadi read tier: an episode's text files; chronicle_foundations_read alone: foundations/<topic>/*.md; up to 512 KiB, paged; read as you, nothing changed)",
+  list_episode_media: "live (an episode's films with their versions and which is in force, and the other finished pieces it lists, each with the address a signed-in person opens; read as you; recordings of people, captures and ceremony files are never listed)",
+  request_media_delivery: "live, contribute, needs_approval (one finished piece for one episode: keeps its digest, never its bytes; a person decides, then the file is stored and named in the episode; no recording of a person, capture or ceremony file; at most 100 MiB)",
+  deliver_media: "live, contribute (the file of an approved delivery, from whoever asked; stored only when it is the approved one)",
   get_evaluations: "live (tracing records and recorded assessments; no provider scores)",
   get_narrative_beats: "live (NCP project beats and candidate beats)",
   review_lookup: "live (video search needs the review token on the connector host)",
@@ -4825,6 +5074,8 @@ export const TOOL_STATUS: Record<string, string> = {
   share_research_artifact: "live, contribute, no API tier needed (the owner shares a shelf report with talking circles and people through Miadi's share door; per-target state, commit and read-back; an episode is not an audience, held on jgwill/Miadi#1237)",
   withdraw_research_share: "live, contribute, no API tier needed (the owner ends a share; it stays in the folder's record, withdrawn)",
   request_inquiry_episode: "live, contribute, needs_approval (weaves a shelf folder into an episode or starts one)",
+  request_episode_mint: "live, contribute, needs_approval (a new episode through Miadi's episode door, run once as the approver)",
+  request_episode_lineage: "live, contribute, needs_approval (relates two episodes, with the sentence saying why, in the manifest and on the wheel)",
   show_decisions: "live (cards in the conversation; deciding on them needs the write tier and the miadi:approve sign-in)",
   decide_request: "card only: the person's click on a decisions card; not offered to the assistant",
 };

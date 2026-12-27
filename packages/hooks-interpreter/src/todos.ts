@@ -278,9 +278,11 @@ export function diffTodoLists(prev: TodoItem[], next: TodoItem[]): TodoChange[] 
       match[j] = i;
     }
   });
-  // An unmatched item where an unmatched one stood is the same item, reformulated.
-  next.forEach((_, j) => {
-    if (match[j] < 0 && j < prev.length && !prevUsed[j]) {
+  // An unmatched item where an unmatched one stood is the same item, reformulated, unless the one
+  // that stood there was completed and this one is not: then the list went on to another step.
+  // Without this a new plan written over a finished one reads as every step reopened (0.18.1).
+  next.forEach((item, j) => {
+    if (match[j] < 0 && j < prev.length && !prevUsed[j] && !(prev[j].status === "completed" && item.status !== "completed")) {
       prevUsed[j] = true;
       match[j] = j;
     }
@@ -462,15 +464,17 @@ export function buildTodoTimeline(events: InterpreterEvent[]): TodoTimeline {
 
 const MARK: Record<string, string> = { pending: "[ ]", in_progress: "[>]", completed: "[x]", deleted: "[-]" };
 
-function mark(status: string): string {
+/** The sign a status is drawn with. Exported since 0.18.0. */
+export function todoMark(status: string): string {
   return MARK[status] ?? `[${status}]`;
 }
 
-function describe(c: TodoChange): string {
+/** One change as a line. Exported since 0.18.0. */
+export function describeTodoChange(c: TodoChange): string {
   const who = c.id ? `#${c.id} ` : "";
   switch (c.kind) {
     case "added":
-      return `+ ${who}${mark(c.to ?? "pending")} ${c.text}${c.field ? ` (${c.field})` : ""}`;
+      return `+ ${who}${todoMark(c.to ?? "pending")} ${c.text}${c.field ? ` (${c.field})` : ""}`;
     case "removed":
       return `- ${who}${c.text}`;
     case "deleted":
@@ -507,11 +511,11 @@ export function renderTodoTimeline(t: TodoTimeline, opts: { items?: boolean } = 
       out.push(`  ${String(step.n).padStart(2)} ${step.at ?? "?"} ${step.tool}${step.explanation ? ` · ${step.explanation}` : ""}`);
       if (step.note) out.push(`       (${step.note})`);
       else if (step.changes.length === 0) out.push(`       (no change)`);
-      for (const c of step.changes) out.push(`       ${describe(c)}`);
-      if (opts.items) for (const i of step.items) out.push(`         ${mark(i.status)} ${i.id ? `#${i.id} ` : ""}${i.text}`);
+      for (const c of step.changes) out.push(`       ${describeTodoChange(c)}`);
+      if (opts.items) for (const i of step.items) out.push(`         ${todoMark(i.status)} ${i.id ? `#${i.id} ` : ""}${i.text}`);
     }
     out.push(`  final:`);
-    for (const i of list.items) out.push(`    ${mark(i.status)} ${i.id ? `#${i.id} ` : ""}${i.text}`);
+    for (const i of list.items) out.push(`    ${todoMark(i.status)} ${i.id ? `#${i.id} ` : ""}${i.text}`);
   }
   return out;
 }

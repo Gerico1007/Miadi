@@ -9,7 +9,7 @@
  */
 
 import type { ChronicleEntryView } from "./types"
-import { parseMiadiChronicleUri, type ParsedChronicleUri } from "./dsl"
+import { EPISODE_SEGMENT_PARAM, endsInALostNumber, parseMiadiChronicleUri, type ParsedChronicleUri } from "./dsl"
 
 export type MatchedBy = "folder-name" | "number" | "slug" | "date"
 
@@ -97,9 +97,11 @@ function toRef(
   segment: string,
   match: SegmentMatch | null,
   fragment?: string,
+  episodeSegment?: string,
 ): ResolvedEpisodeRef {
   if (!match) return { segment, resolved: false }
   const { entry, matchedBy, alternates } = match
+  const segmentPart = episodeSegment ? `?${EPISODE_SEGMENT_PARAM}=${encodeURIComponent(episodeSegment)}` : ""
   const fragmentPart = fragment ? `#${fragment}` : ""
   return {
     segment,
@@ -111,19 +113,26 @@ function toRef(
     date: entry.date,
     direction: entry.direction,
     theme: entry.theme,
-    route: `/chronicle/${encodeURIComponent(entry.name)}${fragmentPart}`,
+    route: `/chronicle/${encodeURIComponent(entry.name)}${segmentPart}${fragmentPart}`,
     alternates,
   }
 }
 
-/** Resolve an already-parsed URI against the enriched catalog. */
+/**
+ * Resolve an already-parsed URI against the enriched catalog. A chapter named
+ * after its episode (`596/chapter-03`, SPEC §15) resolves the episode, and the
+ * route opens its room on that chapter. Callers pass the segments they resolve
+ * with, so the chapter is stripped only while they are still the whole path.
+ */
 export function resolveChronicleRef(
   parsed: ParsedChronicleUri,
   entries: ChronicleEntryView[],
 ): ChronicleResolution {
-  const segments = parsed.segments
+  const inside = parsed.episodeSegment !== undefined && parsed.segments.length === parsed.episodePath.split("/").length
+  const segments = inside ? parsed.segments.slice(0, -1) : parsed.segments
   const targetSegment = segments[segments.length - 1]
-  const target = toRef(targetSegment, matchSegment(targetSegment, entries), parsed.fragment)
+  const match = endsInALostNumber(segments) ? null : matchSegment(targetSegment, entries)
+  const target = toRef(targetSegment, match, parsed.fragment, inside ? parsed.episodeSegment : undefined)
   const waypoints = segments
     .slice(0, -1)
     .map((s) => toRef(s, matchSegment(s, entries)))
@@ -145,9 +154,11 @@ export function resolveChronicleUri(
  * hold (miadi-chronicle://120) and the room route reads a folder name. A duplicate
  * number opens its earliest folder, as every other reference does. Null when the
  * segment did not match as a number, so a folder named only with digits keeps its
- * own room and never redirects to itself.
+ * own room and never redirects to itself. `under` names a page of the episode
+ * (`["threads", "P2"]`), and the number then opens that page of the same folder.
  */
-export function episodeNumberRoute(segment: string, entries: ChronicleEntryView[]): string | null {
+export function episodeNumberRoute(segment: string, entries: ChronicleEntryView[], under: string[] = []): string | null {
   const match = matchSegment(segment, entries)
-  return match?.matchedBy === "number" ? (toRef(segment, match).route ?? null) : null
+  const room = match?.matchedBy === "number" ? toRef(segment, match).route : undefined
+  return room ? [room, ...under.map(encodeURIComponent)].join("/") : null
 }

@@ -126,6 +126,18 @@ The default Chronicle root is
 `/srv/miadi/episodes/miadi-chronicle`. Any future root override must be explicit
 and must not change the manifest contract.
 
+### 1b. A chapter or an episode (2026-12-23, jgwill/Miadi#1347)
+
+The rule, its cases and the chapter's record are in
+`rispecs/episode-addressing/episode-addressing.spec.md`. This package adds two doors:
+
+- `mkepisode --nearest` prints the rule and the nearest episodes, exits 0 and creates
+  nothing. `--opened-as <branch> --of <episode> --because <why>` records the answer in
+  the manifest and in the lineage edge. A call without them behaves as it did, with the
+  rule on stderr. `--opened-as chapter` is refused and names `mkchapter`.
+- `mkchapter` opens a chapter in an existing episode, through `openEpisodeChapter` of
+  `@miadi/inquiry-weave`, or records one that exists with `--existing`.
+
 ### 2. Directory identity
 
 The episode directory name is:
@@ -162,6 +174,7 @@ slug: honcho-eval-adequate-memories
 date: '2026-07-15'
 series: miadi-chronicle
 status: vessel
+audience: community
 type: chronicle-episode
 goal: goal text
 references:
@@ -178,6 +191,7 @@ Field requirements:
 | `date` | UTC creation date in `YYYY-MM-DD` form. |
 | `series` | Literal `miadi-chronicle`. |
 | `status` | Literal `vessel`, meaning created but not yet narrated. |
+| `audience` | `community` (people signed in to Miadi), or `public` (everyone) when `--audience public` is given. Any other value is refused. |
 | `type` | Literal `chronicle-episode`. |
 | `goal` | Exact trimmed `--goal` value. |
 | `references` | Ordered, non-empty list preserving repeated `--reference` values. |

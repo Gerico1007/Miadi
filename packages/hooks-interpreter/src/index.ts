@@ -206,6 +206,7 @@ export {
   type RecordedPane,
   type SessionJoin,
   type SessionJoinOptions,
+  type SessionCeremony,
   type SessionMission,
   type MissionLinkHow,
   type MissionLinkInput,
@@ -228,6 +229,7 @@ export {
   DIGEST_LIMITS,
   MACHINE_PROMPT,
   buildDigest,
+  ceremonyLine,
   checkCommit,
   commitsIn,
   gitDirOf,
@@ -252,10 +254,12 @@ export { activityOf, lastReplyAt, renderActivity, transcriptOf, type SessionActi
 export {
   TODO_TOOL_NAMES,
   buildTodoTimeline,
+  describeTodoChange,
   diffTodoLists,
   renderTodoTimeline,
   summarizeCounts,
   todoItem,
+  todoMark,
   todoRecordFromHook,
   todoRecords,
   type TodoChange,
@@ -267,3 +271,28 @@ export {
   type TodoStep,
   type TodoTimeline
 } from "./todos";
+
+export {
+  NotOwnCapture,
+  TIMELINE_KINDS,
+  TIMELINE_LIMITS,
+  boundEntries,
+  buildTimeline,
+  patchedFiles,
+  readTimeline,
+  renderTimeline,
+  todoReturns,
+  transcriptTimes,
+  type SessionTimeline,
+  type TimelineCommit,
+  type TimelineEntry,
+  type TimelineFiles,
+  type TimelineGap,
+  type TimelineKind,
+  type TimelineList,
+  type TimelineOptions,
+  type TimelineTimeSource,
+  type TimelineTodo,
+  type TimelineWords,
+  type TodoReturn
+} from "./timeline";

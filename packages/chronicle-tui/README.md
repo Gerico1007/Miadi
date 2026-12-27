@@ -1,5 +1,7 @@
 # @miadi/chronicle-tui
 
+<!-- {% raw %} -->
+
 Browse the Miadi Chronicle from a terminal, and take part in its talking
 circles. `miadi-chronicle` lists every episode, filters them as you type,
 searches their text, reads a vessel's files, and opens the room, the wheel or
@@ -75,6 +77,8 @@ mct new T1 t1-url-return --cwd ~/src/app --launch claude -d
 mct new T1 t1-url-return --dry-run     # the tmux commands, nothing run
 mct new T1 t1-url-return --remote -d "Read the AGENTS.md here, then wait for me."
 mct new T1 t1-url-return --mission <prompt>.v2 --authorized-by <who> -a
+mct new T1 t1-url-return --ceremony miadi-ceremony://<id>   # its agent takes part in that ceremony (repeat --ceremony for several)
+mct new T1 t1-url-return --launch "claude --resume <session id>" --ceremony <id> --ceremony <id>
 mct --help                             # the options, then the team list
 mct list --json                        # the teams and what this host may launch, for a program
 mct new T1 t1-x --dry-run --json       # the plan and its fingerprint, for a program
@@ -113,8 +117,11 @@ in Code Mode on a chosen model: `--env CLAUDE_CODE_EXPERIMENTAL_CODE_MODE=1 --en
 ANTHROPIC_MODEL=<id>`. The wrappers that start Code Mode seats (`mctgocodemode`,
 `mctshcodemode`, `mctdraftcodemode`) are in `scripts/fn_miadi.sh` of jgwill/Miadi.
 
-`mct models` lists the models this account can start a seat on: `MIADI_CODE_MODE_MODELS`
-(else Fable, Opus, Sonnet and Haiku) less a model its plan reaches only on usage credits
+`mct models` lists the models this account can start a seat on. The candidates are
+`models.json`, beside the teams list, read at each use: add `{ "id": "claude-…", "name": "…" }`
+there and the model is offered, with no new version of this package. `MIADI_CODE_MODE_MODELS`
+(a comma list) replaces it for one account, and a host without the file is offered Claude Code's
+aliases (`fable`, `opus`, `sonnet`, `haiku`). Left out is a model its plan reaches only on usage credits
 when the account cannot pay with them. The plan is read from tide's store of the
 account's subscriptions (`tide usage`, `~/.miadi/navigator/subscriptions.json`), else from
 Claude Code's cached account. The credits come from Claude Code's cache, the facts tide
@@ -151,6 +158,26 @@ tracing provider. Once that is pasted, `miadi-run given <mission> --session
 `<primer>.given`. A mission already launched or given is refused, and the
 person's name is never assumed. The script is `MIADI_RUN_SCRIPT`, else
 `skills/miadi-run/miadi-run.mjs` in the orchestration kit.
+
+`--ceremony <id>` names the ceremony the session takes part in, by its whole id
+or its address `miadi-ceremony://<id>`. `mct` first asks Miadi whether a session
+of this account may take part, with the account's key (`MIADI_ACCOUNT_TOKEN`,
+never `MIADI_PERSON_TOKEN`, at `MIADI_API_URL` when it is set). A ceremony that
+is not open to the account, that is closed, or that does not exist is refused in
+plain words, and nothing is started. The agent runs with `MIADI_CEREMONY` and
+`MIADI_CEREMONY_ROLE`, and the session itself writes its participation: for
+Claude Code, the plugin `miadi-session-observability` 0.1.70 does it at the
+start, says `session.ceremony` in the binding line, and changes the
+participation when the session ends. `--role` says what it does there: `worker`
+(the default), `witness`, `coordinator` or `companion`. `--dry-run` asks Miadi
+too, and `--json` answers a refusal like any other (exit 4).
+
+Repeat `--ceremony` when the session takes part in several, new or resumed with
+`--launch "claude --resume <session id>"`. Miadi is asked about each, and one
+that refuses starts nothing. The role is the same in each. `MIADI_CEREMONY` then
+holds the ids separated by commas, which the plugin reads since 0.1.72: an older
+one takes no place at all. At a resume, a place that a person suspended stays
+suspended, and the session is told how to take it again.
 
 A session's team, in this order: declared (the tmux option, or `MIADI_TEAM`
 in the agent's environment), its name in a team's `sessions`, the longest of
@@ -554,3 +581,5 @@ the diary, close) are keys of its overlay, offered where the app's `can`
 allows them.
 
 Ref: jgwill/Miadi#706
+
+<!-- {% endraw %} -->

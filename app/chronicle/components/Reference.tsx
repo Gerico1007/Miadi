@@ -11,7 +11,7 @@
  */
 
 import { useState } from "react"
-import { ArrowUpRight, Check, Copy, Link2, Terminal, TextSelect } from "lucide-react"
+import { ArrowUpRight, Check, Copy, Link2, Terminal, TextSelect, type LucideIcon } from "lucide-react"
 import { PALETTE, FONT_MONO } from "../lib/theme"
 
 /** The address with `//` after its scheme, which the terminal links (the grammar drops it on output). */
@@ -27,13 +27,14 @@ export function kindOf(address: string, command: boolean): string {
   if (command) return "command"
   const m = /^miadi-([a-z]+):\/\/(?:[^/]+\/)?([a-z]+)\//i.exec(address)
   if (m && m[1] === "tracing") return m[2]
-  return m ? m[1] : "address"
+  const scheme = m?.[1] ?? /^miadi-([a-z]+):/i.exec(address)?.[1]
+  return scheme === "chronicle" ? "episode" : (scheme ?? "address")
 }
 
 /** Left-to-right mark: keeps an address in order inside the right-to-left box that ellipsises its start. */
 const LRM = String.fromCharCode(0x200e)
 
-const ICON_BUTTON = {
+export const ICON_BUTTON = {
   display: "inline-flex", alignItems: "center", justifyContent: "center", flex: "0 0 auto",
   width: 34, height: 34, borderRadius: 9, border: `1px solid ${PALETTE.border}`, color: PALETTE.textDim, textDecoration: "none",
 } as const
@@ -52,7 +53,7 @@ export const ROW_CLASS = "miadi-row"
  * something: with the provider's page the address is that link; otherwise it is text and Copy copies
  * the door line.
  */
-export function Reference({ address, providerUrl, providerName, door }: {
+export function Reference({ address, providerUrl, providerName, door, kind, icon, copies = "door" }: {
   /** The address as written, `miadi-tracing://ceremony/prompt/<name>@<v>`, or any text a person copies. */
   address: string
   /** The provider's page, given only to a viewer who may manage the kind. */
@@ -61,11 +62,17 @@ export function Reference({ address, providerUrl, providerName, door }: {
   providerName?: string | null
   /** The line to copy. Defaults to the door line for the address. */
   door?: string
+  /** The row's first word, where the address does not say it (`chapter`). */
+  kind?: string
+  /** The row's icon, where two rows stand together and name two kinds. */
+  icon?: LucideIcon
+  /** `address` when the row hands the address itself over, to paste in a message. */
+  copies?: "door" | "address"
 }) {
   const [copied, setCopied] = useState<"yes" | "no" | null>(null)
-  const line = door ?? doorLineOf(address)
-  const command = line === address
-  const Kind = command ? Terminal : Link2
+  const line = copies === "address" ? address : (door ?? doorLineOf(address))
+  const command = copies === "door" && line === address
+  const Kind = icon ?? (command ? Terminal : Link2)
   const providerLabel = `Open at the provider${providerName ? ` (${providerName})` : ""}`
 
   async function copy() {
@@ -85,7 +92,7 @@ export function Reference({ address, providerUrl, providerName, door }: {
   return (
     <div data-reference={address} className={ROW_CLASS} style={{ ...ROW, fontFamily: FONT_MONO, fontSize: 11 }}>
       <Kind size={14} strokeWidth={1.9} color={PALETTE.faint} aria-hidden style={{ flex: "0 0 auto" }} />
-      <span style={{ color: PALETTE.faint, flex: "0 0 auto" }}>{kindOf(address, command)}</span>
+      <span style={{ color: PALETTE.faint, flex: "0 0 auto" }}>{kind ?? kindOf(address, command)}</span>
       {providerUrl ? (
         <a href={providerUrl} target="_blank" rel="noreferrer" data-reach="edit" title={`${providerLabel}: ${address}`} style={{ ...shown, color: PALETTE.accent, textDecoration: "none" }}>
           {LRM + address + LRM}
@@ -98,6 +105,7 @@ export function Reference({ address, providerUrl, providerName, door }: {
           <ArrowUpRight size={16} strokeWidth={1.9} aria-hidden />
         </a>
       )}
+      <span role="status" className="sr-only">{copied === "yes" ? "Copied." : copied === "no" ? "No clipboard here." : ""}</span>
       <button type="button" onClick={copy} className="miadi-press" title={copyLabel} aria-label={copyLabel} style={ICON_BUTTON}>
         {copied === "yes" ? <Check size={16} strokeWidth={2} color={PALETTE.accent} aria-hidden /> : copied === "no" ? <TextSelect size={16} strokeWidth={1.9} aria-hidden /> : <Copy size={16} strokeWidth={1.9} aria-hidden />}
       </button>

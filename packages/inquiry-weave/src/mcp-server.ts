@@ -26,6 +26,12 @@
  *                            file-first and reports pending.
  *   MIADI_API_TOKEN_WRITER   optional — presented to the app when the episode
  *                            tools forward over HTTP (see below).
+ *   MIADI_ACCOUNT_TOKEN      optional — the account's own token, for the three tools
+ *                            that act on a person, a circle and a screenwalk
+ *                            (factory-acts.ts). MIADI_SEAT_TOKEN goes before it,
+ *                            for a seat that is another agent than its account.
+ *                            MIADI_PERSON_TOKEN is read when both are absent.
+ *                            The writer token is not used there.
  *   MIADI_EPISODE_DOOR       optional — `http` sends the episode tools through
  *                            the app's door even when MIADI_CHRONICLE_ROOT is on
  *                            this host, so every write takes the app's one path;
@@ -41,6 +47,8 @@
 
 import { readdirSync, readFileSync, existsSync } from "node:fs";
 import { TRACING_DOMAINS } from "@miadi/episodic-memory-schema"
+import { CHAPTER_OR_EPISODE_RULE, EPISODE_BRANCHES } from "./chapter-or-episode.js";
+import { LINEAGE_FIELDS } from "./lineage.js";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { mwUrlFromEnv } from "./env.js";
@@ -54,9 +62,12 @@ import { isPersonUri } from "./person-dsl.js";
 import { readWebBases, resolveCapabilityRefForTerminal, resolveFeatureRefForTerminal, resolveForTerminal, resolveFoundationRefForTerminal, resolvePersonRefForTerminal, resolveTmuxRefForTerminal, resolveWheelRefForTerminal, type BaseKind } from "./chronicle-terminal.js";
 import {
   answerChronicleAttention,
+  ATTENTION_FILE,
+  ATTENTION_RECEIPT_FILE,
   getChronicleAttention,
   listChronicleAttention,
 } from "./attention.js";
+import { landWritten } from "./git-landing.js";
 import {
   attachEpisodeFoundation,
   attachEpisodeNotebook,
@@ -71,6 +82,7 @@ import {
   attachEpisodeReview,
   authorEpisodeLineage,
   checkEpisodeNumber,
+  EPISODE_AUDIENCE_READERS,
   episodeDoorStatus,
   landEpisode,
   mintEpisode,
@@ -81,6 +93,8 @@ import {
   type EpisodeDoorContext,
   type LineageEdgeRequest,
 } from "./mint.js";
+import { episodeAudience } from "./audience.js";
+import { CIRCLE_ACTS, SCREENWALK_ACTS, SCREENWALK_READS, circleAct, factoryCaller, personAct, screenwalkAct } from "./factory-acts.js";
 
 const API_BASE = (process.env.MIADI_INQUIRY_API_BASE || "").replace(/\/$/, "");
 const ISSUES_BASE = (
@@ -245,7 +259,7 @@ const TOOLS = [
   {
     name: "chronicle_resolve",
     description:
-      "Resolve one reference to every door it opens, the answer `inquiry-weave resolve --json` gives. miadi-chronicle:<episode>[/artifact] names an episode or what it holds (services-inventory, state-machine, captures, inquiry, plans, ceremonies, circles, foundations, foundations/<topic>, prototypes, prototypes/<id>, compaction, compaction/<checkpoint>[/<layer>]). miadi-foundation:<slug>[/<file>] names a distributed foundation packet and answers with its page on each front, plus the file when MIADI_FOUNDATIONS_ROOT holds it. miadi-capability:<owner>/<repo>/<kind>/<name> names one thing a git repository provides (a package, a CLI, a skill) and answers with its page on each front and the address to cite. miadi-person:<node id> names one person of the factory by the wheel's id and answers with the identity record on each front (an admin's; the front's resolve door gives a signed-in reader the name and being). miadi-ceremony:<id> and miadi-circle:<id> answer with their page on each front and the wheel's record URL, never the record: the page shows a ceremony only to the people its circle admits. verify asks the wheel whether it holds the reference (a circle id must name a circle; a ceremony UUID prefix reports the whole id it names).",
+      "Resolve one reference to every door it opens, the answer `inquiry-weave resolve --json` gives. miadi-chronicle:<episode>[/artifact] names an episode or what it holds (services-inventory, state-machine, captures, inquiry, plans, ceremonies, circles, foundations, foundations/<topic>, prototypes, prototypes/<id>, compaction, compaction/<checkpoint>[/<layer>]), or one of its chapters, interludes or parts (chapter-03, or the whole stem when two carry the number), which opens the episode's room on it and answers with the chapter's text file. miadi-foundation:<slug>[/<file>] names a distributed foundation packet and answers with its page on each front, plus the file when MIADI_FOUNDATIONS_ROOT holds it. miadi-capability:<owner>/<repo>/<kind>/<name> names one thing a git repository provides (a package, a CLI, a skill) and answers with its page on each front and the address to cite. miadi-person:<node id> names one person of the factory by the wheel's id and answers with the identity record on each front (an admin's; the front's resolve door gives a signed-in reader the name and being). miadi-ceremony:<id> and miadi-circle:<id> answer with their page on each front and the wheel's record URL, never the record: the page shows a ceremony only to the people its circle admits. verify asks the wheel whether it holds the reference (a circle id must name a circle; a ceremony UUID prefix reports the whole id it names).",
     inputSchema: {
       type: "object",
       properties: {
@@ -307,7 +321,7 @@ const TOOLS = [
   {
     name: "chronicle_episode_mint",
     description:
-      "Mint a Chronicle episode vessel in mkepisode's shape (episode.yaml + .mw-registration.json), register its card, commit and push it path-limited, and report the five-stage closing proof. dryRun previews without writing.",
+      "Mint a Chronicle episode vessel in mkepisode's shape (episode.yaml + .mw-registration.json), register its card, commit and push it path-limited, and report the five-stage closing proof and who can read it. dryRun previews without writing. Run it with dryRun first: its chapterOrEpisode shows the rule that says whether this is a chapter of an open episode or an episode, with the nearest episodes to look at. Then answer in openedAs.",
     inputSchema: {
       type: "object",
       properties: {
@@ -317,18 +331,32 @@ const TOOLS = [
         number: { type: "integer", minimum: 1, description: "Explicit number; absent → allocated max+1 over disk ∪ origin ∪ wheel." },
         date: { type: "string", description: "YYYY-MM-DD; default today (local)." },
         status: { type: "string", default: "vessel" },
+        audience: { type: "string", enum: Object.keys(EPISODE_AUDIENCE_READERS), default: "community", description: "Who reads it. community: people signed in to Miadi. public: everyone, only when a person asks for it." },
         lineage: {
           type: "array",
           items: {
             type: "object",
             properties: {
-              field: { type: "string", enum: ["continues_from", "relates_to"] },
+              field: { type: "string", enum: [...LINEAGE_FIELDS] },
               to: { type: "string" },
               relation: { type: "string" },
               reverse: { type: "string" },
             },
             required: ["field", "to", "relation"],
           },
+        },
+        openedAs: {
+          type: "object",
+          description:
+            "Which branch of the rule holds, and why. " +
+            CHAPTER_OR_EPISODE_RULE.map((rule) => `${rule.branch}: ${rule.holds}`).join(" ") +
+            " made_again writes branch_of toward `of`, starts_from writes continues_from; a chapter is refused with the command that opens one.",
+          properties: {
+            branch: { type: "string", enum: [...EPISODE_BRANCHES] },
+            of: { type: "string", description: "The other episode: number, epNNN, or folder name." },
+            reason: { type: "string", minLength: 1, description: "The sentence kept in episode.yaml and on the edge." },
+          },
+          required: ["branch", "reason"],
         },
         inquiry: {
           type: "object",
@@ -528,6 +556,22 @@ const TOOLS = [
     },
   },
   {
+    name: "chronicle_episode_audience",
+    description:
+      "Who can read an episode, and changing it. Without set it reads: community (people signed in to Miadi) or public (everyone), with how many files a visitor sees or would see, by kind. With set and because it writes episode.yaml, commits and pushes. Several episodes go in one call. Opening to public takes one episode at a time and two calls: the first writes nothing and answers with the files a visitor would see and a confirm code. Show that list to the person who asks, then send the code back.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        episodes: { type: "array", items: { type: "string" }, minItems: 1, description: "Episode numbers, epNNN, or folder names." },
+        set: { type: "string", enum: Object.keys(EPISODE_AUDIENCE_READERS), description: "Absent: only read." },
+        because: { type: "string", minLength: 1, description: "Why, kept in the commit. Required with set." },
+        confirm: { type: "string", description: "The code the first call gave, to open an episode to the public." },
+        dryRun: { type: "boolean", default: false },
+      },
+      required: ["episodes"],
+    },
+  },
+  {
     name: "chronicle_episode_land",
     description:
       "Commit (path-limited to the vessel files) and push an episode that exists on disk — the recovery verb for a vessel some tool left uncommitted or unpushed.",
@@ -549,7 +593,7 @@ const TOOLS = [
       type: "object",
       properties: {
         episode: { type: "string" },
-        field: { type: "string", enum: ["continues_from", "relates_to"] },
+        field: { type: "string", enum: [...LINEAGE_FIELDS] },
         to: { type: "string" },
         relation: { type: "string", description: "Why the two episodes are related, in plain words. Required and shown on the episode page." },
         reverse: { type: "string", description: "When given, also author the reverse relates_to edge with this prose." },
@@ -587,6 +631,88 @@ const TOOLS = [
         dryRun: { type: "boolean", default: false },
       },
       required: ["episode"],
+    },
+  },
+  {
+    name: "chronicle_person",
+    description:
+      "Who a person or an agent of the factory is. Without find: who this account's token answers for (the name your changes are recorded under), its permissions and its circles. With find: the people whose name or email holds those words, or one by id, with their circles when you may read them.",
+    inputSchema: {
+      type: "object",
+      properties: { find: { type: "string", description: "A name, part of one, an email, or a person's id (node:human:…, node:agent:…, miadi-person://…)." } },
+    },
+  },
+  {
+    name: "chronicle_circle",
+    description:
+      "A circle, its members and its ceremonies (talking circles). Without act it reads: with ceremony, that ceremony whole (turns, diary, who takes part); with circle, its members and ceremonies; with neither, the circles, narrowed by find or episode. With act: open_circle (name, intention, episode), open_ceremony (circle, intention, episode), seat or unseat (circle, person), speak (ceremony, said), diary (ceremony, content), close (ceremony, learnings). An act takes two calls: the first writes nothing and answers with what will change, under whose name, and a confirm code. speak and diary go in one call when as names you and the token is your own.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        circle: { type: "string", description: "The circle's id (circle:…) or miadi-circle:// address." },
+        ceremony: { type: "string", description: "The ceremony's UUID or miadi-ceremony:// address." },
+        find: { type: "string", description: "Words of a circle's name, intention, episode or facilitator." },
+        episode: { type: "string", description: "Episode number or folder name: filters the list, or binds what is opened." },
+        act: { type: "string", enum: [...CIRCLE_ACTS], description: "Absent: only read." },
+        person: { type: "string", description: "seat, unseat: a name or an id." },
+        role: { type: "string", enum: ["member", "facilitator"], description: "seat: member unless said." },
+        as: { type: "string", description: "speak, diary: your name. Refused when the token answers for another." },
+        said: { type: "string", description: "speak: the words." },
+        title: { type: "string", description: "speak: the turn's title." },
+        content: { type: "string", description: "diary: the entry." },
+        phase: { type: "string", enum: ["miigwechiwendam", "nindokendaan", "ningwaab", "nindoodam", "migwech"] },
+        entryType: { type: "string", enum: ["intention", "observation", "hypothesis", "data", "synthesis", "action", "reflection", "learning"] },
+        learnings: { type: "array", items: { type: "string" }, description: "speak, close: what was learned." },
+        name: { type: "string", description: "open_circle: its name." },
+        intention: { type: "string", description: "open_circle, open_ceremony: what it is for, in the person's words." },
+        type: { type: "string", description: "open_ceremony: talking_circle unless said." },
+        direction: { type: "string", enum: ["east", "south", "west", "north"] },
+        circle_type: { type: "string", enum: ["ongoing", "seasonal", "one_time"] },
+        capacity: { type: "number" },
+        is_public: { type: "boolean" },
+        subject_id: { type: "string", description: "open_ceremony: the wheel record it is held about, as in review:<uuid>." },
+        work_kind: { type: "string" },
+        confirm: { type: "string", description: "The code the first call gave." },
+      },
+    },
+  },
+  {
+    name: "chronicle_screenwalk",
+    description:
+      "A registered screenwalk, its follow-ups and its review. Without act it reads: with screenwalk, its summary, or what read names (brief, record, followups, review, review_page); with followup too, that follow-up and its history; with no screenwalk, the list, narrowed by name, status or coverage. With act and followup it moves a follow-up (claim, start, evidence, contribute, verify, done, …). add bears a new follow-up, take_up asks the model which ones an agent can take, publish_review writes the walk's review page and takes two calls: the first writes nothing and gives a confirm code. When the account's token answers for a human, agent says who you are.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        screenwalk: { type: "string", description: "The walk's id, as in 2612021410, or its miadi-screenwalk:// address." },
+        read: { type: "string", enum: [...SCREENWALK_READS] },
+        followup: { type: "string", description: "A follow-up's id." },
+        act: { type: "string", enum: [...SCREENWALK_ACTS], description: "Absent: only read." },
+        agent: {
+          type: "object",
+          properties: { name: { type: "string" }, session: { type: "string" }, seat: { type: "string" } },
+          required: ["name"],
+          description: "Who does the act, when the account's token answers for a human.",
+        },
+        capacity: { description: "In what capacity you act: words, or { capacity, mandate_source, on_behalf_of }." },
+        text: { type: "string", description: "note, add: the words." },
+        note: { type: "string" },
+        reason: { type: "string", description: "release, unblock, decline, reopen." },
+        evidence: { type: "array", items: { type: "object" }, description: "evidence, contribute, done: [{ kind, ref, note?, read_back? }]." },
+        method: { type: "string", enum: ["registry-read-back", "watch-page", "listening", "file-check"], description: "verify." },
+        same_as_contributor: { type: "boolean", description: "verify: you also contributed it." },
+        route: { type: "object", description: "route: { kind, ref, note? }." },
+        discoveries: { type: "array", items: { type: "string" }, description: "block: the discoveries that block it." },
+        discovery: { type: "string", description: "unblock." },
+        link: { type: "string", description: "supersede: what replaces it." },
+        source: { type: "object", description: "add: what the follow-up cites. { kind: segment, purpose, segment }, { kind: question, question: <position> }, { kind: validation | discovery, ref } or { kind: addition, said_by, where }." },
+        kind: { type: "string", enum: ["research-question", "starter-prompt", "session-to-trigger", "note", "action"], description: "add." },
+        followups: { type: "array", items: { type: "string" }, description: "take_up: which ones. Absent: every one it has not read." },
+        expected_seq: { type: "number", description: "The last_seq you read. The act is refused when the log moved since." },
+        name: { type: "string", description: "The list: a name held in the walk." },
+        status: { type: "string", description: "The list: a registration's status." },
+        coverage: { type: "string", enum: ["thin", "partial", "complete"] },
+        confirm: { type: "string", description: "The code the first call gave." },
+      },
     },
   },
 ];
@@ -668,10 +794,21 @@ async function callTool(name: string, args: Json): Promise<unknown> {
       const id = typeof args.id === "string" ? args.id.trim() : "";
       const answer = typeof args.answer === "string" ? args.answer : "";
       if (!episode || !id || !answer.trim()) throw new Error("episode, id, and a non-empty answer are required");
-      return answerChronicleAttention(chronicleRoot(), episode, id, answer, {
+      const root = chronicleRoot();
+      const answered = await answerChronicleAttention(root, episode, id, answer, {
         expectedState: "open",
         mwUrl: chronicleWheelUrl(),
       });
+      // The answer is on disk. The factory commits the two files this wrote, and says when it could not yet (jgwill/Miadi#1229).
+      const landing = await landWritten({
+        chronicleRoot: root,
+        files: [ATTENTION_FILE, ATTENTION_RECEIPT_FILE].map((file) => join(root, answered.episode, file)),
+        door: "chronicle_attention_answer",
+        subject: `${/-episode-0*(\d+)/.exec(answered.episode)?.[1] ? `ep${/-episode-0*(\d+)/.exec(answered.episode)?.[1]}` : answered.episode}: attention ${id} answered`,
+        body: "Written through the MCP tool chronicle_attention_answer.\n\nRef: jgwill/Miadi#1229",
+        answerWithinMs: 10_000,
+      });
+      return { ...answered, landing };
     }
     case "chronicle_episode_number": {
       const door = episodeDoor();
@@ -692,7 +829,15 @@ async function callTool(name: string, args: Json): Promise<unknown> {
         number: typeof args.number === "number" ? args.number : undefined,
         date: typeof args.date === "string" ? args.date : undefined,
         status: typeof args.status === "string" ? args.status : undefined,
+        audience: typeof args.audience === "string" ? args.audience : undefined,
         lineage: Array.isArray(args.lineage) ? (args.lineage as Json[]).map(lineageArgs) : undefined,
+        openedAs: args.openedAs && typeof args.openedAs === "object"
+          ? {
+              branch: String((args.openedAs as Json).branch ?? ""),
+              of: (args.openedAs as Json).of === undefined ? undefined : String((args.openedAs as Json).of),
+              reason: String((args.openedAs as Json).reason ?? ""),
+            }
+          : undefined,
         inquiry: args.inquiry && typeof args.inquiry === "object"
           ? { artefact: String((args.inquiry as Json).artefact ?? ""), issue: typeof (args.inquiry as Json).issue === "string" ? String((args.inquiry as Json).issue) : undefined }
           : undefined,
@@ -869,6 +1014,18 @@ async function callTool(name: string, args: Json): Promise<unknown> {
       if (door.mode === "http") return apiCall("GET", `/api/chronicle/episodes/${encodeURIComponent(ref)}`);
       return episodeDoorStatus(door.context, ref);
     }
+    case "chronicle_episode_audience": {
+      const door = episodeDoor();
+      const refs = (Array.isArray(args.episodes) ? args.episodes : [args.episodes ?? args.episode]).map((ref) => String(ref ?? "").trim()).filter(Boolean);
+      const input = {
+        set: typeof args.set === "string" ? args.set : undefined,
+        because: typeof args.because === "string" ? args.because : undefined,
+        confirm: typeof args.confirm === "string" ? args.confirm : undefined,
+        dryRun: args.dryRun === true,
+      };
+      if (door.mode === "http") return apiCall("POST", "/api/chronicle/episodes/audience", { episodes: refs, ...input });
+      return episodeAudience(door.context, refs, input);
+    }
     case "chronicle_episode_land": {
       const door = episodeDoor();
       const ref = episodeRefArg(args);
@@ -902,6 +1059,12 @@ async function callTool(name: string, args: Json): Promise<unknown> {
       if (door.mode === "http") return apiCall("POST", `/api/chronicle/episodes/${encodeURIComponent(ref)}/register`, input);
       return redeemEpisodeRegistration(door.context, ref, input);
     }
+    case "chronicle_person":
+      return personAct(factoryCaller(process.env, API_BASE), args);
+    case "chronicle_circle":
+      return circleAct(factoryCaller(process.env, API_BASE), args);
+    case "chronicle_screenwalk":
+      return screenwalkAct(factoryCaller(process.env, API_BASE), args);
     default:
       throw new Error(`unknown tool "${name}"`);
   }

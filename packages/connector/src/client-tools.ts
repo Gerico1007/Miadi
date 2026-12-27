@@ -175,6 +175,24 @@ export const TOOL_ADDED: Record<string, { since: string; meanwhile?: { tool: str
   },
   read_ceremony: { since: "0.1.47" },
   contribute_to_ceremony: { since: "0.1.47" },
+  // No older tool puts a file in an episode (jgwill/Miadi#1390).
+  request_media_delivery: { since: "0.1.70" },
+  deliver_media: { since: "0.1.70" },
+  list_episode_media: {
+    since: "0.1.69",
+    meanwhile: {
+      tool: "get_evidence",
+      how: "get_evidence lists the episode's files. A film's record is film/<folder>/film.json: read it with read_episode_file. in_force.version names the version in force, and versions[].media says which are stored. A stored version opens at https://media.sanctuaireagentique.com/<episode number>/<film name>/<version>, for a person signed in to Miadi.",
+    },
+  },
+  request_episode_mint: {
+    since: "0.1.66",
+    meanwhile: { tool: "propose_work", how: "propose_work asks a session to start the episode. Say its title, its goal and what it starts from. It starts a session, where request_episode_mint calls Miadi's door once." },
+  },
+  request_episode_lineage: {
+    since: "0.1.66",
+    meanwhile: { tool: "propose_work", how: "propose_work asks a session to relate the two episodes. Give both addresses and the sentence saying why. link_records does not relate episodes." },
+  },
 };
 
 export interface ClientToolsBlock {

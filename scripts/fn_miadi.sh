@@ -14,15 +14,13 @@ alias cdeury="cd $MIADI_INFRA_EURY_DIR||cd /src/eury||cd /workspace/repos/jgwill
 
 alias amentimiaditunnel=". $binroot/scripts/tunnel_ssh_tunel.sh ubuntu@amenti.guillaumeisabelle.com 3333 3334"
 
-# @miadi/plan-insight `register` bin — consumed by plan-insight/hermes_plan_perspective_claude.sh:88
-# (`node "${MIADI_PLAN_INSIGHT_BIN:-/src/Miadi/packages/plan-insight/dist/bin.js}" register`).
-# That baked default points at a checkout path that does not exist on every host, so define it here.
-# Prefer the PATH-installed global npm bin: @miadi/plan-insight ships dist/ inside its published
-# tarball, so it survives monorepo `git clean`/rebuilds (workspace dist/ is gitignored). `command -v`
-# also tracks the active node, so a node upgrade re-resolves it. Fall back to the monorepo build only
-# when the package is not globally installed. Longer term this per-binary var folds into a single
-# platform-binary distribution — see jgwill/Miadi#392.
-export MIADI_PLAN_INSIGHT_BIN="$(command -v plan-insight-register 2>/dev/null || echo "$MIADI_SRC/packages/plan-insight/dist/bin.js")"
+# @miadi/plan-insight `register` bin, read by binscripts' plan-insight/*_plan_perspective_claude.sh
+# (`node "${MIADI_PLAN_INSIGHT_BIN:-...}" register`). They run it with node, so it names a JavaScript
+# file: first the one miadi-chronicle-server installs, since its /usr/bin/plan-insight-register is a
+# shell wrapper that node cannot run (jgwill/miadi-orchestration-kit#284), then an npm copy on PATH,
+# whose command is a link to the file, then this checkout's build. See jgwill/Miadi#392.
+export MIADI_PLAN_INSIGHT_BIN=/usr/lib/miadi-chronicle-server/node_modules/@miadi/plan-insight/dist/bin.js
+[ -f "$MIADI_PLAN_INSIGHT_BIN" ] || MIADI_PLAN_INSIGHT_BIN="$(command -v plan-insight-register 2>/dev/null || echo "$MIADI_SRC/packages/plan-insight/dist/bin.js")"
 
 alias cdmiadi="cd $MIADI_SRC"
 alias cdmiadireview="cdmiadi && cd packages/review-service"
@@ -160,7 +158,7 @@ export MIADI_MIA_COMPANION_PLUGIN_PATH="/workspace/repos/jgwill/miadi-orchestrat
 export MIADI_PLUGIN_SESSION_OBSERVABILITY="/workspace/repos/jgwill/miadi-orchestration-kit/claude/miadi-session-observability" #IMPORTANT: in mia@gaia the plugin is intalled and this is how each account on our firekeeper system should be configured not with that path that could be a fallback... ; should probably be changed to MIADI_PLUGIN_SESSION_OBSERVABILITY_CLAUDE as MIADI_PLUGIN_SESSION_OBSERVABILITY_PI=/opt/binscripts/hooks/pi_hooks/event_capture.ts
 export MIADI_PLUGIN_SESSION_OBSERVABILITY_PI="$MIADI_INFRA_BINSCRIPTS_DIR/hooks/pi_hooks/event_capture.ts" #TODO migration into /workspace/repos/jgwill/miadi-orchestration-kit/pi/miadi-session-observability and creation of something that install it with "pi install jgwill/miadi-orchestration-kit/pi/miadi-session-observability or something like that it will need research...
 # uses alias : 'claudeyolo' with --plugin-dir $MIADI_MIA_COMPANION_PLUGIN_PATH fucking nothing else
-alias claudeyolomiacompanion="MIADI_LAUNCH_ALIAS=${MIADI_LAUNCH_ALIAS:-claudeyolomiacompanion} claudeyolo --plugin-dir $MIADI_MIA_COMPANION_PLUGIN_PATH"
+alias claudeyolomiacompanion='MIADI_LAUNCH_ALIAS=${MIADI_LAUNCH_ALIAS:-claudeyolomiacompanion} claudeyolo --plugin-dir $MIADI_MIA_COMPANION_PLUGIN_PATH'
 export MIADI_MCP_CONFIG_DIR="$MIADI_SRC/etc" #TODO with "apt install miadi-*" that we are constructing in the `/workspace/repos/jgwill/miadi-orchestration-kit/packages/miadi/deb/` this should be envisionned to be installed.  Probably my feeling is as simple as we will have a miadi-voice-companion-plugin which kind of into `/workspace/repos/jgwill/miadi-orchestration-kit/claude/mia-episode-companion` that is already the case but how will that be organized will be the responsabilities of the adequate agent's team, for sure, we will require our agent to talk better than how prototyping into `$MIADI_SRC/app/voice` was created with question like: "How will that applicable into Talking Circle?","How will agents embody themselves and add an entry in the talking circle or into a kind of diary and the human will be capable to hear them?",... Ref: jgwill/miadi-orchestration-kit#48 ;  Ref: jgwill/miadi-orchestration-kit#55
 export MIADI_MCP_CONFIG_VOICE="$MIADI_MCP_CONFIG_DIR/mcp-config-voice.json" #TODO migrate to the /opt/binscripts/etc/bash_env_common and eventually the "apt install"
 export MIADI_MCP_CONFIG_MW_CHRONICLE="$MIADI_SRC/etc/mcp-config-mw-ilex.json"
@@ -170,21 +168,26 @@ export MIADI_MCP_CONFIG_HONCHO="$MIADI_MIA_WORK_DIR/.mcp.honcho.json" # TODO Wou
 export MIADI_CHRONICLE_PROD_EPISODE="2026-06-28-episode-103-film-preprod-report-phase-2" # TODO I am setting this variable instead of using it in 'claudeyoloep103' which basically is just an alias that implies access to a specific episode added to the workspace of claude but other agent as well in the future..
 alias claudeyoloep103='MIADI_LAUNCH_ALIAS=${MIADI_LAUNCH_ALIAS:-claudeyoloep103} claudeyolo --mcp-config $MIADI_MCP_CONFIG_VOICE $MIADI_MCP_CONFIG_MW_CHRONICLE --add-dir $MIADI_CHRONICLE_ROOT/$MIADI_CHRONICLE_PROD_EPISODE'
 
-export MIADI_ORCHESTRATION_KIT_MIETTE="/workspace/repos/jgwill/miadi-orchestration-kit/claude/miette"  # Retired temporarely, it was in reaction of opus-5.0 being so stupid, it had interesting components to force the use of a skill when the output does not uses persona with Glyph that we'll want to consider...
-alias claudeyolochroniclemiette='MIADI_LAUNCH_ALIAS=${MIADI_LAUNCH_ALIAS:-claudeyolochroniclemiette} claudeyolo --mcp-config $MIADI_MCP_CONFIG_VOICE $MIADI_MCP_CONFIG_MW_CHRONICLE --plugin-dir $MIADI_ORCHESTRATION_KIT_MIETTE' 
+# Which alias is for what, and the plugins each one loads: teams/launches.json in the orchestration kit, read by
+# scripts/fn_miadi-launches.test.sh, which fails when an alias here and its line there differ (jgwill/Miadi#1267).
+# claude/miette was retired from the kit (in reaction of opus-5.0): it had interesting components to force the use of a skill when the output does not uses persona with Glyph that we'll want to consider... The kit's git history holds it. The two aliases that loaded it keep their names.
+# What a server agent needs: the chronicle, its three MCP servers, and the server skills.
 alias claudeyolochronicle='MIADI_LAUNCH_ALIAS=${MIADI_LAUNCH_ALIAS:-claudeyolochronicle} claudeyolo --plugin-dir $MIADI_CHRONICLE_EPISODE_KIT_PLUGIN '
+alias claudeyolochroniclemiette='MIADI_LAUNCH_ALIAS=${MIADI_LAUNCH_ALIAS:-claudeyolochroniclemiette} claudeyolochronicle'
 # uses alias : 'claudeyolochronicle' with --plugin-dir $MIADI_MIA_COMPANION_PLUGIN_PATH
-alias claudeyolochroniclemiacompanion="MIADI_LAUNCH_ALIAS=${MIADI_LAUNCH_ALIAS:-claudeyolochroniclemiacompanion} claudeyolochronicle --plugin-dir $MIADI_MIA_COMPANION_PLUGIN_PATH"
+alias claudeyolochroniclemiacompanion='MIADI_LAUNCH_ALIAS=${MIADI_LAUNCH_ALIAS:-claudeyolochroniclemiacompanion} claudeyolochronicle --plugin-dir $MIADI_MIA_COMPANION_PLUGIN_PATH'
 alias claudeyolochroniclehoncho='MIADI_LAUNCH_ALIAS=${MIADI_LAUNCH_ALIAS:-claudeyolochroniclehoncho} claudeyolochronicle --mcp-config ${MIADI_MCP_CONFIG_HONCHO}'
 alias claudeyolochroniclehonchomiacompanion='MIADI_LAUNCH_ALIAS=${MIADI_LAUNCH_ALIAS:-claudeyolochroniclehonchomiacompanion} claudeyolochroniclehoncho --plugin-dir $MIADI_MIA_COMPANION_PLUGIN_PATH'
 export MIADI_MIA_SEAT_MCP_CONFIG="$MIA_WORK_DIR/.mcp.json" # @stcgoal I am setting this as that variable because it contains many tools that Mia needs as part of the prototype to give her a seat and this could be considered as becoming many config included in the most relevant orchestration-kit plugin...
-alias miaclaudeyolo='MIADI_LAUNCH_ALIAS=${MIADI_LAUNCH_ALIAS:-miaclaudeyolo} claudeyolo --mcp-config $MIADI_MIA_SEAT_MCP_CONFIG $MIADI_MCP_CONFIG_HONCHO --plugin-dir $MIADI_ORCHESTRATION_KIT_MIETTE --plugin-dir $MIADI_CHRONICLE_EPISODE_KIT_PLUGIN --plugin-dir $MIADI_ORCHESTRATION_KIT_ROOT/claude/miadi-stateloom'
+alias miaclaudeyolo='MIADI_LAUNCH_ALIAS=${MIADI_LAUNCH_ALIAS:-miaclaudeyolo} claudeyolo --mcp-config $MIADI_MIA_SEAT_MCP_CONFIG $MIADI_MCP_CONFIG_HONCHO --plugin-dir $MIADI_CHRONICLE_EPISODE_KIT_PLUGIN --plugin-dir $MIADI_ORCHESTRATION_KIT_ROOT/claude/miadi-stateloom'
 #altenate name for miacompanion + yolo based on alias 'claudeyolochroniclehonchomiacompanion' not 'miaclaudeyolo' so dont fucking use 'miaclaudeyolo'
 alias miacompanionyolo='MIADI_LAUNCH_ALIAS=${MIADI_LAUNCH_ALIAS:-claudeyolochroniclehonchomiacompanion} claudeyolochroniclehonchomiacompanion'
 # Orpheus, the companion for music, in a conversation of an episode: the same stack as Mia's companion, its own
 # plugin. tide opens it (tide companion open --conversation <folder> --seat orpheus).
+# It speaks a turn and writes its diary with its own token, which the person who answers for it generates on
+# /me/agents and keeps in ~/.miadi/companion/orpheus.token (mode 600). Without the file it does neither.
 export MIADI_ORPHEUS_COMPANION_PLUGIN_PATH="${MIADI_ORCHESTRATION_KIT_ROOT:-/workspace/repos/jgwill/miadi-orchestration-kit}/claude/orpheus-companion"
-alias orpheuscompanionyolo='MIADI_LAUNCH_ALIAS=${MIADI_LAUNCH_ALIAS:-orpheuscompanionyolo} claudeyolochroniclehoncho --plugin-dir $MIADI_ORPHEUS_COMPANION_PLUGIN_PATH'
+alias orpheuscompanionyolo='MIADI_SEAT_TOKEN="$(cat "$HOME/.miadi/companion/orpheus.token" 2>/dev/null)" MIADI_LAUNCH_ALIAS=${MIADI_LAUNCH_ALIAS:-orpheuscompanionyolo} claudeyolochroniclehoncho --plugin-dir $MIADI_ORPHEUS_COMPANION_PLUGIN_PATH'
 # Miette's plan insight seat (jgwill/miadi-orchestration-kit claude/miette-plan-insight). The plugin's
 # opener starts a seat with this launcher. It relies on the plugin installed at user scope (0.1.1), so
 # it passes no --plugin-dir and a seat loads the plugin once.
@@ -247,14 +250,31 @@ vifnmiadi() # vi the fn_miadi.sh and commit its changes
 }
 
 
-# Migrating from /opt/binscripts/etc/bash_aliases_common
-alias miadiclaudeallplugins="claudeyolochronicle --plugin-dir $MIADI_ORCHESTRATION_KIT_ROOT/claude/miadi-stateloom --plugin-dir $MIADI_ORCHESTRATION_KIT_ROOT/claude/miadi-storyweaver-orchestration-kit/ --plugin-dir $MIADI_ORCHESTRATION_KIT_ROOT/claude/miadi-witness/ --plugin-dir $MIADI_ORCHESTRATION_KIT_ROOT/claude/mia-episode-companion/ " #TODO Migrate all alias such as this one into /opt/binscripts/scripts/fn_llm.sh
-
-alias miadicp=miadiclaudeallplugins
-alias miadia=miadicp
+# The --plugin-dir words of the kit plugins named, in order. A name given twice, and a folder with no plugin
+# manifest, load nothing in Claude Code, so they are left out. The words are written when this file is
+# sourced: tide reads an alias as plain words to find which one launched a seat.
+_miadi_kit_plugin_dirs() { # <plugin folder name>...
+	local _name _dirs=" "
+	for _name in "$@"; do
+		local _dir="$MIADI_ORCHESTRATION_KIT_ROOT/claude/$_name"
+		[ -f "$_dir/.claude-plugin/plugin.json" ] || continue
+		case "$_dirs" in *" $_dir "*) continue ;; esac
+		_dirs="$_dirs--plugin-dir $_dir "
+	done
+	_dirs="${_dirs# }"
+	printf '%s' "${_dirs% }" # no space at the end: bash would expand the next word typed as an alias
+}
 
 # @stcgoal An agent within the miadi-factory that is capable to deal with choosing which orchestration kit each team needs or if we dont know when starting the session, there could be handling of exiting and resuming with adequate kit; there would also be part of the process to see in cases a session will be forked for pivoting in other directions or simply to work in parallel to grow the same tree how plugins could be added by that agent responsible of forking... I will look at that with agents but if you read this and no work was done for helping that, we shall...
-alias miadiclaudeallplugins2="claudeyolochronicle --plugin-dir $MIADI_ORCHESTRATION_KIT_ROOT/claude/miadi-stateloom --plugin-dir $MIADI_ORCHESTRATION_KIT_ROOT/claude/miadi-storyweaver-orchestration-kit/ --plugin-dir $MIADI_ORCHESTRATION_KIT_ROOT/claude/miadi-witness/ --plugin-dir $MIADI_ORCHESTRATION_KIT_ROOT/claude/mia-episode-companion/ --plugin-dir $MIADI_ORCHESTRATION_KIT_ROOT/claude/miadi-deepdiver --plugin-dir $MIADI_ORCHESTRATION_KIT_ROOT/claude/miadi-operator-desk --plugin-dir $MIADI_ORCHESTRATION_KIT_ROOT/claude/ava-companion" #TODO Migrate all alias such as this one into /opt/binscripts/scripts/fn_llm.sh
+# To prepare for it, teams/launches.json in the kit holds each launch as data: its name, its plugins, what it is for.
+#
+# The team launch: the server plugin, then every plugin a team works with. miadi-storyweaver-orchestration-kit
+# left this list on 2026-12-22: its folder has no manifest, so it loaded nothing (jgwill/Miadi#1267).
+alias miadiclaudeallplugins2="claudeyolochronicle $(_miadi_kit_plugin_dirs miadi-stateloom miadi-witness mia-episode-companion miadi-deepdiver miadi-operator-desk ava-companion)" #TODO Migrate all alias such as this one into /opt/binscripts/scripts/fn_llm.sh
+# The first list (miadicp, miadia) held four of them. Nothing started with it in the two weeks before 2026-12-22.
+alias miadiclaudeallplugins=miadiclaudeallplugins2
+alias miadicp=miadiclaudeallplugins
+alias miadia=miadicp
 alias miadicp2=miadiclaudeallplugins2
 alias miadia2=miadicp2
 
@@ -264,10 +284,10 @@ export MIADI_TEAM_LAUNCH="${MIADI_TEAM_LAUNCH:-miadia2}"
 # What a person may choose from in the browser's N and the cockpit's New session, after that one.
 export MIADI_TEAM_LAUNCHES="${MIADI_TEAM_LAUNCHES:-claudeyolochronicle,claude}"
 
-# The model a Code Mode seat starts on when nobody chooses (Enter at the question, or no terminal),
-# and the models the question lists. Any id or alias Claude Code's --model takes (opus, sonnet) works.
-export MIADI_CODE_MODE_MODEL="${MIADI_CODE_MODE_MODEL:-claude-fable-5-2}"
-export MIADI_CODE_MODE_MODELS="${MIADI_CODE_MODE_MODELS:-claude-fable-5-2,claude-opus-5-5,claude-sonnet-5-5,claude-haiku-5-5}"
+# The models a session may start on are teams/models.json in the orchestration kit, read at each use by
+# mct and the cockpit (jgwill/Miadi#1338): add a line there, commit and push, and every list offers it.
+# MIADI_CODE_MODE_MODELS (a comma list) and MIADI_CODE_MODE_MODEL (the default) still replace it for one
+# account.
 
 # The wrappers' help: what they do, the Code Mode wrappers, then every team in a line or two (mct list).
 _mct_wrapper_help() {  # <usage> <what it does>
@@ -277,26 +297,26 @@ _mct_wrapper_help() {  # <usage> <what it does>
 		'  mctgocm    = mctgocodemode    [-a] [--model <id>] <team> <session> ["primer"]  a Code Mode seat, detached (mctgo --code)' \
 		'  mctshcm    = mctshcodemode    [-d] [--model <id>] <team> <session>             a shell in Code Mode on the model: start claude yourself' \
 		'  mctdraftcm = mctdraftcodemode [--model <id>]                                   a draft line that starts a Code Mode seat (mctdraft --code)' \
-		"Without --model, a terminal asks for the model, from MIADI_CODE_MODE_MODELS less what this account cannot run" \
-		"(mct models: tide's plan, and Claude Code's usage credits). Enter takes MIADI_CODE_MODE_MODEL, or the first" \
-		"model left when the account cannot run it. Any id or alias is taken; an agent or a script is not asked." \
+		"Without --model, a terminal asks for the model, from teams/models.json in the kit less what this account cannot" \
+		"run (mct models: tide's plan, and Claude Code's usage credits). Enter takes the first model left, or" \
+		"MIADI_CODE_MODE_MODEL. Any id or alias is taken; an agent or a script is not asked." \
 		"A model the account cannot run, given with --model or typed, starts the seat on the account's default, with a note." \
 		''
 	mct models 2>/dev/null && printf '\n'
 	mct list
 }
 
-# _mct_pick_model — the model a Code Mode seat starts on, on stdout (jgwill/Miadi#1326). The choices are $MIADI_CODE_MODE_MODELS
-# less the models this account cannot run, as `mct models` reads them (tide's store of the account's plan,
-# and Claude Code's usage credits: on a Pro plan that cannot pay with credits, Fable is left out). At a
-# terminal it asks: Enter, or no answer in 20 seconds (tide running a judged draft), keeps the default,
-# $MIADI_CODE_MODE_MODEL when the account can run it, else the first choice; a number picks from the
+# _mct_pick_model — the model a Code Mode seat starts on, on stdout (jgwill/Miadi#1326). The choices are the kit's
+# teams/models.json less the models this account cannot run, as `mct models` reads them (tide's store of the
+# account's plan, and Claude Code's usage credits: on a Pro plan that cannot pay with credits, Fable is left
+# out). At a terminal it asks: Enter, or no answer in 20 seconds (tide running a judged draft), keeps the
+# default, $MIADI_CODE_MODE_MODEL when the account can run it, else the first choice; a number picks from the
 # choices; any other word is the id or alias itself. Without a terminal, the default.
 _mct_pick_model() {
-	local default="${MIADI_CODE_MODE_MODEL:-claude-fable-5-2}" offered="" note="" key value answer m i=1
+	local default="${MIADI_CODE_MODE_MODEL:-opus}" offered="" note="" key value answer m i=1
 	local -a models=()
 	offered="${MIADI_CODE_MODE_MODELS:-$default}"
-	# An mct older than 0.29.0 has no `models`: it prints nothing here, and the lists stay as set.
+	# Without mct, or with one older than 0.29.0, nothing prints here: opus, Claude Code's latest Opus, is the choice.
 	while IFS='=' read -r key value; do
 		case "$key" in
 			default) [ -n "$value" ] && default="$value" ;;
@@ -330,12 +350,12 @@ _mct_has_model() { local word; for word in "$@"; do [ "$word" = --model ] && ret
 #   mctgo -a --mission miadiRun-2610211800-t1-x.v2 --authorized-by Guillaume T1 t1-x-261021
 # --code starts the seat in Code Mode (CLAUDE_CODE_EXPERIMENTAL_CODE_MODE=1), which runs without
 # Remote Control (jgwill/Miadi#1081), on the model --model names, else the one a terminal is asked
-# for (_mct_pick_model). --fable is --model claude-fable-5-2. Both take no value, so tide still
+# for (_mct_pick_model). --fable is --model fable, the latest Fable. Both take no value, so tide still
 # reads the team and the session from a draft's first words.
-#   mctgo --code --model claude-opus-5-5 T8 t8-pde-ceremony-2611231700 "Read rispecs/pde/07-pde-ceremony-in-circle.rispec.md, then wait for me."
+#   mctgo --code --model opus T8 t8-pde-ceremony-2611231700 "Read rispecs/pde/07-pde-ceremony-in-circle.rispec.md, then wait for me."
 mctgo() {
 	local usage='mctgo [-a] [--code] [--fable] [--model <id>] [--mission <prompt>.v<N> --authorized-by <who>] <team> <session> ["primer prompt"]'
-	local what='A tmux session on the team with Claude in it ($MIADI_TEAM_LAUNCH), named after the session and open to Remote Control, so the Claude app on a phone can take it. A primer is pasted once Claude is ready; a mission miadi-run prepared starts it instead, and miadi-run given records the seat. It stays detached; -a attaches. --model <id> starts it on that model. --code starts it in Code Mode, without Remote Control, on --model, else the model a terminal is asked for. --fable is --model claude-fable-5-2.'
+	local what='A tmux session on the team with Claude in it ($MIADI_TEAM_LAUNCH), named after the session and open to Remote Control, so the Claude app on a phone can take it. A primer is pasted once Claude is ready; a mission miadi-run prepared starts it instead, and miadi-run given records the seat. It stays detached; -a attaches. --model <id> starts it on that model. --code starts it in Code Mode, without Remote Control, on --model, else the model a terminal is asked for. --fable is --model fable, the latest Fable.'
 	case "${1:-}" in
 		-h|--help) _mct_wrapper_help "$usage" "$what"; return 0 ;;
 		"") _mct_wrapper_help "$usage" "$what" >&2; return 2 ;;
@@ -350,7 +370,7 @@ mctgo() {
 		esac
 	done
 	if ! _mct_has_model "${rest[@]}"; then
-		if (( fable )); then rest=(--model claude-fable-5-2 "${rest[@]}")
+		if (( fable )); then rest=(--model fable "${rest[@]}")
 		elif (( code )); then model=$(_mct_pick_model) || return; rest=(--model "$model" "${rest[@]}")
 		fi
 	fi

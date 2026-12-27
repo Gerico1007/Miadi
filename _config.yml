@@ -3,6 +3,8 @@ theme: jekyll-theme-primer
 
 # Exclude directories that are not part of the static site.
 # packages/ is published on purpose. Do not exclude it whole.
+# Repair literal Liquid delimiters in public Markdown instead of excluding the page.
+# See skills/miadi-pages-build/SKILL.md (jgwill/Miadi#1380).
 exclude:
   - node_modules
   - vendor
@@ -87,6 +89,6 @@ exclude:
   - ngrokserve.sh
   # Directories with code examples that trigger Liquid syntax errors
   - packages/review-service/prompts
-  - packages/ava8/rispecs
+  - packages/orpheus/rispecs
   - foundations/resource-addressing-and-terminal-hypermedia
   - docs/examples

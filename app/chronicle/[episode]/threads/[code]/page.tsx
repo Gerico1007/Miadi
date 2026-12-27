@@ -7,19 +7,24 @@ import type { CSSProperties } from "react"
 import type { Metadata } from "next"
 import { notFound } from "next/navigation"
 import { accessDoor } from "@/components/community/access-door"
-import { episodeHiddenFromReader } from "@/lib/chronicle-audience"
+import { episodeHiddenFromReader, readerIsSignedIn } from "@/lib/chronicle-audience"
+import { forReader } from "@/lib/host-text"
 import { pageTitle } from "@/lib/page-title"
 import { EpisodeBelts } from "../../../components/EpisodeBelts"
+import { openPageOfNumber } from "../../../lib/numberDoor"
 import { groupingsOf, readThreads, threadBelts } from "../../../lib/threads"
 import { FONT_MONO, FONT_SANS, PALETTE } from "../../../lib/theme"
 
 export const dynamic = "force-dynamic"
 
-type Params = { params: Promise<{ episode: string; code: string }> }
+type Params = { params: Promise<{ episode: string; code: string }>; searchParams?: Promise<Record<string, string | string[] | undefined>> }
 
 export async function generateMetadata({ params }: Params): Promise<Metadata> {
   const { episode, code } = await params
-  const record = readThreads(decodeURIComponent(episode))
+  const folder = decodeURIComponent(episode)
+  // The title of a community episode's thread is not told to a visitor (jgwill/Miadi#1361).
+  if (await episodeHiddenFromReader(folder)) return { title: pageTitle("Plot thread") }
+  const record = forReader(readThreads(folder), await readerIsSignedIn())
   const thread = record?.threads.find((t) => t.code === decodeURIComponent(code))
   return { title: pageTitle(thread ? `${thread.code} · ${thread.name}` : "Plot thread") }
 }
@@ -31,15 +36,17 @@ const label: CSSProperties = { fontSize: 11, letterSpacing: "0.12em", textTransf
 const mono: CSSProperties = { fontFamily: FONT_MONO, fontSize: 12 }
 const link: CSSProperties = { color: PALETTE.accent, textDecoration: "none" }
 
-export default async function PlotThreadPage({ params }: Params) {
+export default async function PlotThreadPage({ params, searchParams }: Params) {
   const { episode: rawEpisode, code: rawCode } = await params
   const folder = decodeURIComponent(rawEpisode)
   const code = decodeURIComponent(rawCode)
+  await openPageOfNumber(folder, ["threads", code], searchParams)
   if (await episodeHiddenFromReader(folder)) {
     const gate = await accessDoor("signed-in", "This episode is shared with the community; it is not public yet.")
     if (gate) return gate
   }
-  const record = readThreads(folder)
+  const whole = await readerIsSignedIn()
+  const record = forReader(readThreads(folder), whole)
   const thread = record?.threads.find((t) => t.code === code)
   if (!record || !thread) notFound()
 
@@ -47,9 +54,9 @@ export default async function PlotThreadPage({ params }: Params) {
   // A belt is shown only from an episode this reader may open (a public thread can be carried by a community episode).
   const belts = []
   for (const { folder: holder, belt } of threadBelts(record.address)) {
-    if (!(await episodeHiddenFromReader(holder))) belts.push(belt)
+    if (!(await episodeHiddenFromReader(holder))) belts.push(forReader(belt, whole))
   }
-  const groupings = groupingsOf(folder, thread.code)
+  const groupings = forReader(groupingsOf(folder, thread.code), whole)
   const beats = [...thread.beats].reverse()
 
   return (

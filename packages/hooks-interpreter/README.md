@@ -136,6 +136,10 @@ characters per session, so that agent never reads the raw ledgers or the transcr
 - **binding:** the session's name, team, episode, pane and host from its binding line, and
   the miadi-run mission that started it: the pinned tracing prompt (`miadi-tracing:<domain>/prompt/<name>@<version>`)
   and its trace.
+- **ceremony** (0.19.0, jgwill/Miadi#1124): each ceremony the session was started for, by its address, with its role
+  and its participation: `miadi-ceremony://<id> as worker (participation p2)`. `named, no participation written` says
+  that the ceremony was named at the launch and that no place was written there. Whether the session still takes part
+  is on the wheel: `GET /api/participations?session_id=<id>` on a Miadi answers it.
 
 Measured 2026-10-07 on gaia: four sessions in 1.1 s and 26 KB, where three agents reading
 the same kind of sessions raw had taken 180 to 210 KB of tool output each.
@@ -243,11 +247,44 @@ its PostToolUse records with the same normalization (`todoRecordFromHook`).
   folded; a disagreement is a `resync` change, never a silent overwrite.
 - **TodoWrite and update_plan send the whole list** without ids. Two lists are matched by text,
   then an unmatched item where an unmatched one stood is the same item reworded; the rest are
-  added or removed (`diffTodoLists`). A Codex call whose argument was code the capture did not
+  added or removed (`diffTodoLists`). Since 0.18.1 an open item written where a completed one
+  stood is another step, so a new plan over a finished one reopens nothing. A Codex call whose argument was code the capture did not
   run (`op` `unparsed`) leaves the list as it was and says so.
 
 Measured 2026-12-13 on gaia with Claude Code 2.1.346 and Codex 0.175.0: a picnic and a talk
 list, each created, reworded, extended and completed by a live agent.
+
+## A session in order of time
+
+Since 0.18.0 `timeline <id>` puts one session in one document, in order of time: the opening
+prompt (`P1`), each steering (`S1`, `S2`…), each change of a TODO list, the files written and the
+commits, then the lists as they ended with what was deleted from them. It prints Markdown, and
+`--json` gives the same view (`readTimeline`, `renderTimeline`). Times are UTC.
+
+- **What an entry answers.** Each step, file and commit names the words it answers, by Claude's
+  `prompt_id` or Codex's `turn_id`. A text typed while the agent works carries the running turn's
+  id, so an entry answers the latest words at or before it that carry its id. A turn that a
+  notification opened answers the latest words before it, and `answers_by` says `time`.
+- **Where a time comes from.** Claude's hook records carry none, so the transcript gives it,
+  joined by `tool_use_id` or by the words. `at_source` names it for each entry: `transcript`,
+  `capture` (the record's own), `same_call` (another ledger's), `bound` (a prompt placed at the
+  first call of its turn, so it was typed no later) or `unknown` (listed last).
+- **Bounds.** At most `--limit` entries (default 150). The words are kept first, then the steps
+  that changed what the list says, the commits, the status moves and the files. A gap stands
+  where entries were left out and counts them by kind. `--since`, `--until` and `--kind` narrow
+  the view. Files written one after the other are one entry. A long text is cut, and `--full`
+  prints it whole. The section "Left out" names every bound that took something away.
+- **Where a list went back on itself.** Under each list: an item completed and then reopened, a
+  wording returned to, an item deleted and added again (`todoReturns`).
+- **Whose captures.** The session's folder, each ledger in it and the transcript are opened only
+  when the account that runs the command owns them. Another account's session is refused.
+
+A message another agent's session sends through a steering inbox is no prompt record and is not
+in the view. A capture without a files-written index lists only the files a write tool or a patch
+named, and says so.
+
+Measured 2026-12-23 on gaia: a session of five days (16 typed texts, 18 groups of files, 7
+commits) reads in 2.1 s and 15,600 characters.
 
 ## The join
 
@@ -274,6 +311,10 @@ for what each one is:
   descriptions and file lists stay in the record. With `episode` and `inventoryDir` together,
   `sessionJoins` also returns the sessions whose record names that episode folder, including a
   session whose line carries only the `declared` fallback and one no line on this host holds.
+
+**Ceremonies (0.19.0, jgwill/Miadi#1124).** A session's join and observation carry `ceremonies: [{ id, role?,
+participation?, source? }]`, one entry per ceremony its lines name, in first-seen order. A later line that names the
+ceremony without its participation never removes it.
 
 **Missions (0.8.0, jgwill/Miadi#868).** `linkMissions(joins, missions)` gives each session the
 missions it belongs to, in `missions: [{ id, how, of? }]`. `sessionJoins` does the same when you

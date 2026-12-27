@@ -17,6 +17,7 @@ import {
   LineageError,
   WeaveError,
   resolveDoorContext,
+  withoutHost,
   type EpisodeDoorContext,
 } from "@miadi/inquiry-weave";
 import { mayWrite } from "@/lib/api-access";
@@ -50,6 +51,9 @@ const STATUS_BY_CODE: Record<EpisodeServiceError["code"], number> = {
   invalid_number: 422,
   invalid_date: 422,
   invalid_field: 422,
+  invalid_branch: 422,
+  invalid_audience: 422,
+  chapter_not_episode: 409,
   invalid_ref: 422,
   invalid_artefact: 422,
   invalid_reference: 422,
@@ -64,6 +68,8 @@ const STATUS_BY_CODE: Record<EpisodeServiceError["code"], number> = {
   invalid_review: 422,
   review_not_found: 404,
   review_unreachable: 502,
+  invalid_media: 422,
+  media_conflict: 409,
   invalid_foundation: 422,
   foundation_not_found: 404,
   foundation_unreachable: 502,
@@ -98,7 +104,8 @@ export function errorResponse(error: unknown) {
   }
   const message = error instanceof Error ? error.message : String(error);
   console.error("[chronicle/episodes]", error);
-  return noStore({ error: "episode_failed", message }, 500);
+  // A file error names the host's folders, and these doors answer visitors. The log keeps it whole (jgwill/Miadi#1361).
+  return noStore({ error: "episode_failed", message: withoutHost(message) }, 500);
 }
 
 /** Parse a JSON object body, or answer the 400 the attention door answers. */

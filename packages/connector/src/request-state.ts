@@ -30,6 +30,8 @@ export const APPROVABLE_KINDS = [
   "work_proposal",
   "session_completion_proposal",
   "inquiry_episode_request",
+  "episode_request",
+  "media_delivery_request",
   "session_steer_request",
 ] as const;
 
@@ -43,7 +45,7 @@ export type RequestStage = "awaiting_decision" | "recording" | "declined" | "sen
 export type RequestStanding = "waiting" | "open" | "done" | "stopped";
 
 export interface RequestDecision {
-  /** approve, approve_with_changes, request_revision or decline, as the person chose. */
+  /** approve, approve_with_changes, request_revision, decline or done_elsewhere, as the person chose. */
   choice: string;
   by: string;
   by_id?: string;
@@ -92,6 +94,7 @@ const CHOICE_WORDS: Record<string, string> = {
   approve_with_changes: "Approved with changes",
   request_revision: "Sent back for revision",
   decline: "Declined",
+  done_elsewhere: "Done outside this request",
   covered_by_grant: "Covered by the approved run's steering grant",
   covered_by_standing_permission: "Covered by the person's standing permission to steer",
   superseded: "Superseded by a later version",
@@ -104,10 +107,13 @@ const OUTCOME_WORDS: Record<string, string> = {
   linked: "filed in the episode",
   woven: "woven into the episode",
   minted_and_woven: "a new episode minted with it",
+  awaiting_bytes: "waiting for the file",
+  delivered: "in the episode",
   marked_ready: "marked ready for Deep Diver",
   decided: "recorded",
   released: "the source is released",
   nothing_to_run: "nothing to run",
+  done_elsewhere: "done outside this request, nothing ran",
   accepted: "typed into an idle session, which turned busy; its delivery says whether the model read it",
   queued_at_runtime: "handed to the session's inbox, on its way to the model",
   delivered_to_agent_context: "delivered: the model has it",
@@ -192,6 +198,12 @@ function projectCore(record: ConnectorRecord, ctx: ProjectionContext = {}): Omit
       record.kind === "participant_consent_request" ? `Waiting for ${text((record.body as Record<string, unknown>).decider_name)} to decide.` : "Waiting for a person with Miadi's write tier to decide.",
     ]);
   }
+  // A Mission's work done outside its request: nothing ran, and the request is done (jgwill/Miadi#1344).
+  if (record.approval_state === "declined" && choice === "done_elsewhere") {
+    const lines = decisionLines(decision).map((l) => l.replace(/^Instructions: /, "Where it was done: "));
+    lines.push("Nothing ran from this request.");
+    return finish({ ...base, stage: "completed", standing: "done", decision, label: "Done outside this request", outcome: "done_elsewhere" }, lines);
+  }
   if (record.approval_state === "declined") {
     return finish({ ...base, stage: "declined", standing: "stopped", decision, label: "Declined" }, decisionLines(decision));
   }
@@ -244,6 +256,19 @@ function projectCore(record: ConnectorRecord, ctx: ProjectionContext = {}): Omit
     );
   }
 
+  // Approved, and its file comes from whoever asked: for seven days, then it is asked again (jgwill/Miadi#1390).
+  if (record.state === "in_progress" && outcome === "awaiting_bytes") {
+    const until = text(receipt.expires_at);
+    const ended = Date.parse(until) <= Date.now();
+    const lines = decisionLines(decision);
+    lines.push(ended ? `The file did not come before ${until}. Ask again with request_media_delivery.` : `Waiting for the approved file until ${until}. Whoever asked brings it, with deliver_media or with PUT.`);
+    if (text(receipt.last_try?.message)) lines.push(`Last try: ${text(receipt.last_try.message)}`);
+    return finish(
+      { ...base, stage: ended ? "failed" : "dispatching", standing: ended ? "stopped" : "open", decision, label: ended ? "Approved, and the file never came" : "Approved, waiting for the file", outcome },
+      lines,
+    );
+  }
+
   if (record.state === "in_progress") {
     const delivered = ctx.queue?.state === "delivered";
     const outstanding: string[] = [];
@@ -278,6 +303,7 @@ function projectCore(record: ConnectorRecord, ctx: ProjectionContext = {}): Omit
   const lines = [...decisionLines(decision)];
   if (outcomeWord) lines.push(`Outcome: ${outcomeWord}.`);
   if (receiptUrl) lines.push(`Review: ${receiptUrl}`);
+  if (record.kind === "media_delivery_request" && text(receipt.open)) lines.push(`It opens at ${text(receipt.open)} for a person signed in to Miadi.`);
   lines.push(...transcriptLines(receipt.transcript));
   if (receipt.source_words?.title_taken === false) lines.push("The source's title and description were sent, and the review service does not use them yet, so this review was written from the video alone.");
   lines.push(...outstanding);

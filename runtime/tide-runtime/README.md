@@ -328,7 +328,18 @@ opened with `tide companion open --conversation <folder> --run`, where the folde
 `<episode>/ceremonies/<ceremony>/companion/<yyMMddHHmm>-mia` and holds the `conversation.json` the phone
 page wrote. It runs in that folder as `episode-<N>-<yyMMddHHmm>-mia-companion`, beside the episode's own
 seat, with a listener of its own (Episode 587). A conversation with Orpheus, the companion for music, ends in
-`-orpheus` and is opened with `--seat orpheus`. Orpheus has no seat for an episode's own conversation.
+`-orpheus` and is opened with `--seat orpheus`.
+
+A companion is opened in a ceremony, never on an episode alone (jgwill/Miadi#1197). `tide companion open
+--episode <N>` finds the episode's root ceremony, the one its circle door opened, from the notes in the
+episode's `ceremonies/` and then from the wheel. An episode that has none is refused with exit 4, and the plan's
+`refusal` says why and where its Root Circle is opened. `--ceremony <id>` names another ceremony of the
+episode. There, and for Orpheus in every ceremony, the seat is that of a conversation: the one open there with
+that companion (with `--person`, that person's), or a new one, which `--person <name>` starts: `--run` writes
+its `conversation.json` as the phone page does. The plan names the ceremony, the conversation, and whether the
+seat takes a participation there. Orpheus takes part under its own name once the host names its node on the
+medicine wheel (`MIADI_ORPHEUS_PERSON`, in `/etc/miadi/miadi.env` or the environment). Until then it takes no
+participation, and the plan says so.
 
 The first two parts do not wait for tmux to finish its restore. `restore-at-start.sh` starts
 `tide agents restore --lead` beside tmux-resurrect: each duty, scheduled seat and first-wave session
@@ -336,15 +347,30 @@ comes back as soon as its pane is back and its login shell waits at its prompt. 
 hook's `tide agents restore` then skips them and brings back the rest. The lead pass writes
 `restore/lead-<server start>.json` and its log `restore/lead-<time>.log` (jgwill/Miadi#1287). The words a
 person had left unsent in the input box of one of these agents are typed back as soon as its box shows,
-in pieces and with Ctrl-J for a newline, so they can go on writing them.
+in pieces and with Ctrl-J for a newline, so they can go on writing them. An agent that comes back later (a
+session kept down after 7 days without a message and opened by a person, one resumed by hand, one slower than
+the restore waited) gets its words within about a minute, once, when its box is empty and nobody is typing
+there. They do not expire while the agent's conversation is still on disk (jgwill/Miadi#1300).
 
 Claude Code shows a paste as `[Pasted text #1 +44 lines]` and keeps its words in memory, and it scrolls a
 box of more rows than fit. `tide agents box-editor on`, run once per account, lets tide save the whole text:
 it names a small editor of tide's in Claude Code's user settings (`env.VISUAL`), and tide asks the agent for
 the box through it, with Ctrl-G, once the box has been still for a few seconds. The box stays as it was, and
 the person's own Ctrl-G still opens their editor. It counts for agents started after it, and a restart then
-types the full text back in place of the placeholder. An attached image is not saved. `off` puts the
-settings back (jgwill/Miadi#1287, Episode 587). A Mia companion that had
+types the full text back in place of the placeholder. `off` puts the settings back
+(jgwill/Miadi#1287, Episode 587).
+
+Codex is read the same way (`tide_runtime/codex_box.py`, measured on 0.179.0). The command above also names the
+editor in `~/.codex/.env`, so on an account that ran it before ironsilk 0.9.143 it is run once more. Codex shows
+a paste over 1,000 characters as `[Pasted Content 1200 chars]`. When tide asks for the box, Codex unfolds that
+paste and puts the cursor at the end of the text, so tide waits longer while a person looks at it: 20 seconds
+at the end of the text, 2 minutes elsewhere. In a Codex started before the command ran, a folded paste is not
+kept, and tide never keeps a part as if it were the whole. The pictures in a box come back with it, for Claude
+Code and Codex. One that tide cannot tell from another says `[Image #1: lost at the restart]`. A Codex that had
+no prompt yet has no session to resume: tide starts it again with its own command line and types the words there
+(jgwill/Miadi#1300).
+
+A Mia companion that had
 answered and was waiting for a take comes back silent, whatever else it left running; one cut in the
 middle of a reply is told to continue (jgwill/Miadi#1207).
 
@@ -370,6 +396,49 @@ when Claude Code asks "Resume this conversation?" before a long, inactive one. I
 session, it answers "Trust all and continue" when a plugin update changed hooks the person
 already trusted. A hook source never trusted is left for the person. A seat the restore
 relaunched that meets a usage limit is told to continue once the limit resets.
+
+### Subscription usage and notices (jgwill/Miadi#850)
+
+Run the following in the Unix account whose subscription usage you want to watch.
+The recipient can be a session in either local account.
+
+```bash
+tide usage
+tide usage --json --account mia --account jgi
+tide usage notify --to miadi-tmux://mia@gaia:coordinator --at 80,95
+tide usage notify --to miadi-tmux://mia@gaia:coordinator --at 90 --for-hours 6
+tide usage notify list
+tide usage notify remove --to miadi-tmux://mia@gaia:coordinator
+```
+
+The marks default to 80% and 95%. A watch expires after 24 hours by default.
+Use `--for-hours` or `--until` (an ISO date/time with an offset) to set its
+lifetime. The session's disappearance expires the watch too. Re-registering
+the same live session updates its marks and expiry while retaining its
+already-delivered marks. Notices already queued remain messages.
+
+The daemon checks each provider every 15 minutes, every five minutes when
+a five-hour window is above 70%, and just after a known reset. A probe has
+40 seconds to answer, or 120 seconds when the host load reaches its CPU
+count (at least four). The queries spend no model turn.
+
+Each fresh window emits one line per newly reached mark, including on the
+first reading after registration. A fresh reading that confirms reopening
+emits a reset line and re-arms the marks. A failed look retains the last
+reading and its timestamp. Once the reading is at least 30 minutes old,
+one warning per provider and outage identifies it as historical. An
+unread provider warns after 30 minutes without any successful reading.
+The durable session-message queue delivers notices and queues each event
+once, including across retries. The message names the account, program,
+window, percentage, observed time and reset time.
+
+`tide usage --json` without account arguments still returns the current
+account's reading. With one or more `--account` arguments it returns an
+`accounts` array. Other accounts are read from their default Tide cache
+using existing file permissions, even with `--refresh`. An unreadable
+cache has an explicit error. The `shared_key` identifies subscriptions
+shared by multiple accounts so a coordinator can recognize the common
+limit. Watches report each account independently.
 
 ### Drafts (unsent lines at a shell prompt)
 

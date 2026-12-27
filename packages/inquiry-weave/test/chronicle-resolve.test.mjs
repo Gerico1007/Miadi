@@ -617,7 +617,7 @@ test("every wheel-backed kind is declared, so none silently looks for a file", (
 
 // --- ceremonies and circles (SPEC §9, jgwill/Miadi#680) ------------------------
 
-import { parseWheelRefUri, isWheelRefUri } from "../dist/chronicle-dsl.js"
+import { parseWheelRefUri, isWheelRefUri, resolveChronicleUri } from "../dist/chronicle-dsl.js"
 
 test("a ceremony or circle reference carries the wheel id verbatim, rootless", () => {
   const circle = parseWheelRefUri("miadi-circle://circle:1790153219791:zv10r2?mc.show=card")
@@ -704,4 +704,59 @@ test("--verify: a circle id must name a circle node, and a ceremony prefix names
   assert.equal(ambiguous.exists, false)
   assert.match(ambiguous.error, /ambiguous: 2 ceremonies/)
   assert.equal((await verify("miadi-ceremony:ffffffff")).exists, false)
+})
+
+// --- a chapter's address (SPEC §15, jgwill/Miadi#1347) ----------------------
+
+test("a chapter's address resolves its episode, opens the room on the chapter, and names its file", async () => {
+  const roots = await seed()
+  const dir = join(roots.chronicleRoot, "2026-07-13-episode-126-mila-ai-indigenous-gathering")
+  await writeFile(join(dir, "chapter-03-the-gathering.md"), "# Chapter 3 · The gathering\n")
+  const { code, stdout } = await run(["resolve", "miadi-chronicle://126/chapter-3", "--json"], {
+    roots,
+    env: { MIADI_WEB_BASE: "http://127.0.0.1:3335" },
+  })
+  assert.equal(code, 0)
+  const answer = JSON.parse(stdout)
+  assert.equal(answer.resolution.target.number, 126)
+  assert.equal(answer.parsed.episodeSegment, "chapter-3")
+  assert.deepEqual(answer.parsed.episodeSegments, ["126"])
+  assert.equal(answer.resolution.target.route, "/chronicle/2026-07-13-episode-126-mila-ai-indigenous-gathering?segment=chapter-3")
+  assert.equal(answer.path, join(dir, "chapter-03-the-gathering.md"))
+})
+
+test("only a name of the segment grammar after an episode is a chapter", () => {
+  const segment = (uri) => parseMiadiChronicleUri(uri).episodeSegment
+  assert.equal(segment("miadi-chronicle:587/chapter-08-simple-take-iris"), "chapter-08-simple-take-iris")
+  assert.equal(segment("miadi-chronicle:583/587/interlude-07-08-what-it-holds"), "interlude-07-08-what-it-holds")
+  assert.equal(segment("miadi-chronicle:1003/part-02"), "part-02")
+  // A lone name has no episode; a file has an extension; a diagram, a packet and a checkpoint keep their own names.
+  for (const other of ["chapter-03", "596/chapter-03-asgo-script.md", "596/chapter-choosing", "311/diagrams/chapter-01", "550/foundations/part-1", "557/compaction/part-1", "092/126"]) {
+    assert.equal(segment(`miadi-chronicle:${other}`), undefined, other)
+  }
+  assert.equal(parseMiadiChronicleUri("miadi-chronicle://596/chapter-03#the-film").canonical, "miadi-chronicle:596/chapter-03#the-film")
+})
+
+test("a chapter is named by its number alone, and never opens the episode of that number", () => {
+  const parsed = parseMiadiChronicleUri("miadi-chronicle://598/2#who-reads-it")
+  assert.equal(parsed.episodeSegment, "chapter-02")
+  assert.deepEqual(parsed.episodeSegments, ["598"])
+  assert.equal(parsed.canonical, "miadi-chronicle:598/chapter-02#who-reads-it")
+  const segment = (path) => parseMiadiChronicleUri(`miadi-chronicle:${path}`).episodeSegment
+  assert.equal(segment("598/02"), "chapter-02")
+  assert.equal(segment("44/12"), "chapter-12")
+  assert.equal(segment("583/587/8"), "chapter-08")
+  assert.equal(segment("2026-12-22-episode-598-what-an-episode-is-made-of/2"), "chapter-02")
+  // Three digits are an episode reached through another (SPEC §1), and a number after a folder of the episode is a path.
+  for (const other of ["092/126", "339/340", "092/005", "57/captures/2", "550/foundations/2", "557/compaction/2", "311/diagrams/2", "2"]) {
+    assert.equal(segment(other), undefined, other)
+  }
+  // The episode numbered 2 exists: the address still answers for 598, or for nothing.
+  const entries = [{ name: "2026-05-01-episode-002-two", number: 2 }, { name: "2026-12-22-episode-598-made-of", number: 598 }]
+  const { resolution } = resolveChronicleUri("miadi-chronicle://598/2", entries)
+  assert.equal(resolution.target.route, "/chronicle/2026-12-22-episode-598-made-of?segment=chapter-02")
+  for (const lost of ["599/2", "598/captures/2", "nowhere/2"]) {
+    assert.equal(resolveChronicleUri(`miadi-chronicle://${lost}`, entries).resolution.resolved, false, lost)
+  }
+  assert.equal(resolveChronicleUri("miadi-chronicle://598/002", entries).resolution.target.number, 2)
 })

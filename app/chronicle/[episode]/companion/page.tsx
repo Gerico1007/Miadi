@@ -3,13 +3,13 @@ import { notFound } from "next/navigation"
 import { accessDoor } from "@/components/community/access-door"
 import { episodeHiddenFromReader } from "@/lib/chronicle-audience"
 import { pageTitle } from "@/lib/page-title"
+import { readerMayOpenCompanion, readerStartsHere } from "@/lib/companion-place"
 import { currentMayWrite } from "@/lib/session"
 import { COMPANION_SEATS } from "@miadi/companion-ui/seat"
 import { getEpisodeRoom } from "../../lib/episodeRoom"
 import { readEpisodeDrawings } from "../../lib/drawings"
 import { companionLinks, readEpisodeCompanion } from "../../lib/episodeCompanion"
-import { companionHandoff } from "../../lib/handoff"
-import { companionStateDir, readCompanionPresence } from "../../lib/companionPresence"
+import { openPageOfNumber } from "../../lib/numberDoor"
 import { EpisodeConversation } from "../../components/EpisodeCompanion"
 import { PALETTE, FONT_SANS } from "../../lib/theme"
 
@@ -30,8 +30,9 @@ export async function generateMetadata({ params }: { params: Promise<{ episode: 
   return { title: pageTitle(room.number !== undefined ? `E${String(room.number).padStart(3, "0")} Talk` : "Conversation") }
 }
 
-export default async function EpisodeConversationPage({ params }: { params: Promise<{ episode: string }> }) {
+export default async function EpisodeConversationPage({ params, searchParams }: { params: Promise<{ episode: string }>; searchParams?: Promise<Record<string, string | string[] | undefined>> }) {
   const episode = decodeURIComponent((await params).episode)
+  await openPageOfNumber(episode, ["companion"], searchParams)
 
   // The room's own door: an episode for the community asks a visitor to sign in (jgwill/Miadi#712).
   if (await episodeHiddenFromReader(episode)) {
@@ -42,11 +43,16 @@ export default async function EpisodeConversationPage({ params }: { params: Prom
   const room = await getEpisodeRoom(episode)
   if (!room) notFound()
 
+  // A public episode shows a visitor its texts, never this conversation (jgwill/Miadi#1367).
+  const conversationDoor = await accessDoor("signed-in", "What a companion and a person say to each other is read by people signed in.", false)
+  if (conversationDoor) return conversationDoor
+
   const mayWrite = await currentMayWrite()
   const voicesRead = !room.ledgerUnread
   const { thread, forks, takesWithheld } = readEpisodeCompanion(episode, room.companionVoices, { mayWrite, voicesRead })
-  const links = mayWrite ? await companionLinks(episode, room.number, thread) : []
-  const handoff = mayWrite ? await companionHandoff(episode, room.number, thread, readCompanionPresence(companionStateDir(), room.name)) : null
+  // The phone page asks nobody to sign in: its address is for a person who may open a companion.
+  const links = mayWrite && (await readerMayOpenCompanion()) ? await companionLinks(episode, room.number, thread) : []
+  const startable = mayWrite ? COMPANION_SEATS : await readerStartsHere(room.name)
   const title = `E${room.number ?? ""} ${room.title ?? episode}`.trim()
   // The drawings the room's board draws: a mark on one of them opens there.
   const drawingFiles = thread.marks > 0 ? (readEpisodeDrawings(episode)?.drawings.map((d) => d.file) ?? []) : []
@@ -57,6 +63,7 @@ export default async function EpisodeConversationPage({ params }: { params: Prom
         episode={episode}
         thread={thread}
         mayWrite={mayWrite}
+        startable={startable}
         links={links}
         seats={COMPANION_SEATS}
         forks={forks}
@@ -64,7 +71,6 @@ export default async function EpisodeConversationPage({ params }: { params: Prom
         voicesRead={voicesRead}
         title={title}
         drawingFiles={drawingFiles}
-        handoff={handoff}
       />
     </main>
   )

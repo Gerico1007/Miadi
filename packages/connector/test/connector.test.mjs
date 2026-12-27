@@ -402,9 +402,22 @@ async function fakeFetch(url, init = {}) {
     }
     const sharesRoute = /^\/api\/research\/reports\/([^/]+)\/shares$/.exec(u.pathname);
     if (sharesRoute) return shareDoor(decodeURIComponent(sharesRoute[1]), init, u);
+    if (/^\/api\/chronicle\/episodes\/548$/.test(u.pathname) && (init.method ?? "GET") === "GET") {
+      const at = `/srv/miadi/episodes/miadi-chronicle/${EP_FOLDER}`;
+      return json(200, {
+        ok: false,
+        closing: [
+          { stage: "created", state: "proven", probe: `ls "${at}/episode.yaml"`, observed: `${at}/episode.yaml` },
+          { stage: "committed", state: "proven", probe: `git -C /srv/miadi/episodes log -1 -- "miadi-chronicle/${EP_FOLDER}"`, observed: "250b95f1 ep548: the question" },
+          { stage: "pushed", state: "unproven", probe: "git -C /srv/miadi/episodes rev-list --count origin/main..main", observed: "2" },
+          { stage: "registered", state: "proven", probe: "curl …", observed: `HTTP 200 from http://100.64.0.9:8040/api/nodes/chronicle:${EP_FOLDER}` },
+          { stage: "receipt-verified", state: "proven", probe: "cat …", observed: "receipt state=registered url=http://127.0.0.1:8040" },
+        ],
+      });
+    }
     const filesRoute = /^\/api\/chronicle\/episodes\/([^/]+)\/files(?:\/(.+))?$/.exec(u.pathname);
     if (filesRoute && (init.method ?? "GET") === "GET") return episodeFiles(filesRoute[1], filesRoute[2], init.headers?.authorization);
-    if (init.method === "POST" && /^\/api\/chronicle\/episodes(\/[^/]+\/inquiry)?$/.test(u.pathname)) {
+    if (init.method === "POST" && /^\/api\/chronicle\/episodes(\/[^/]+\/(inquiry|lineage))?$/.test(u.pathname)) {
       const body = JSON.parse(init.body);
       miadiCalls[miadiCalls.length - 1].body = body;
       // The real mint door refuses an episode with no reference (packages/inquiry-weave mint.ts, identity_required).
@@ -667,9 +680,11 @@ test("a Miadi person token works directly as a Bearer token", async () => {
     "record_intention",
     "read_intention",
     "revise_intention",
+    "request_episode_mint",
+    "request_episode_lineage",
   ])
     assert.ok(names.includes(n), n);
-  assert.equal(names.length, 68);
+  assert.equal(names.length, 73);
   const ro = list.body.result.tools.find((t) => t.name === "review_lookup");
   assert.equal(ro.annotations.readOnlyHint, true);
 });
@@ -1470,6 +1485,31 @@ test("an inquiry is woven into an episode, or starts one, only once a write-tier
   assert.equal(door.body.artefact, name);
 });
 
+test("a new episode and a relation between two run through Miadi's episode doors only once approved (jgwill/Miadi#1267)", async () => {
+  const approve = (r) => fetch(r.data.approval_url, { method: "POST", body: new URLSearchParams({ person_token: ADMIN, decision: "approve" }) });
+  const posts = () => miadiCalls.filter((c) => c.method === "POST");
+  const mint = await call(ADMIN, "request_episode_mint", { title: "A client asks", goal: "An episode a client seat asked for exists.", references: ["jgwill/Miadi#1267"] });
+  assert.equal(mint.data.approval_state, "awaiting_approval");
+  const before = posts().length;
+  const same = await call(ADMIN, "request_episode_lineage", { from: "594", to: "miadi-chronicle://594", relation: "x" });
+  assert.equal(same.data.error, "invalid_input");
+  const outside = await call(ADMIN, "request_episode_lineage", { from: "../people", to: "594", relation: "x" });
+  assert.equal(outside.data.error, "invalid_path");
+  const lineage = await call(ADMIN, "request_episode_lineage", { from: "miadi-chronicle://587", to: "594", relation: "Both decide what an agent's seat holds." });
+  assert.deepEqual(lineage.data.refs, ["miadi-chronicle://587", "miadi-chronicle://594"]);
+  assert.equal(posts().length, before, "nothing runs before approval");
+
+  await approve(mint);
+  assert.equal(posts().at(-1).path, "/api/chronicle/episodes");
+  assert.deepEqual(posts().at(-1).body, { title: "A client asks", goal: "An episode a client seat asked for exists.", references: ["https://github.com/jgwill/Miadi/issues/1267"] });
+  await approve(lineage);
+  assert.equal(posts().at(-1).path, "/api/chronicle/episodes/587/lineage");
+  assert.equal(posts().at(-1).auth, `Bearer ${ADMIN}`);
+  assert.deepEqual(posts().at(-1).body, { field: "relates_to", to: "594", relation: "Both decide what an agent's seat holds.", reverse: true });
+  const done = (await call(ADMIN, "list_records", { kind: "episode_request" })).data.records.map((r) => r.completion_receipt.outcome);
+  assert.deepEqual(done.sort(), ["minted", "related"]);
+});
+
 test("an approved request whose run failed is run again by a write-tier person, and only then", async () => {
   const saved = await call(ADMIN, "save_research", { title: "Run me again", markdown: "# Run me again\n" });
   const r = await call(ADMIN, "request_inquiry_episode", { artefact: saved.data.body.artefact, new_episode_title: "A second try", goal: "Mint it once the door is back" });
@@ -2124,6 +2164,38 @@ const decideOnCard = (admin, id, token, decision, instructions) =>
 
 const approvalPost = (url, fields) => fetch(url, { method: "POST", body: new URLSearchParams(fields) });
 
+test("#1344: done outside this request is a Mission's decision only, on the card with where it was done, and runs nothing", async () => {
+  const review = await awaitingReview(REVIEW_OK);
+  const onPage = await approvalPost(review.data.approval_url, { person_token: ADMIN, decision: "done_elsewhere", instructions: "Elsewhere." });
+  assert.equal(onPage.status, 400);
+  assert.match(await onPage.text(), /Only a Mission, a run request or a work proposal, is decided as done outside its request\./);
+  const reviewPage = await (await approvalPost(review.data.approval_url, { person_token: ADMIN })).text();
+  assert.doesNotMatch(reviewPage, /value="done_elsewhere"/, "a review operation's page does not offer it");
+
+  const run = await call(READER, "request_authorized_run", { task: "Work someone did by hand already.", circle: "engineering", refs: ["jgwill/Miadi#1344"] });
+  const { admin, token } = await cardFor(run.data.id);
+  const bare = await decideOnCard(admin, run.data.id, token, "done_elsewhere");
+  assert.equal(bare.isError, true);
+  assert.equal(JSON.parse(bare.content[0].text).error, "instructions_required");
+  assert.match(JSON.parse(bare.content[0].text).message, /Say where the work was done\./);
+  const calls = reviewCalls.length;
+  const done = await decideOnCard(admin, run.data.id, token, "done_elsewhere", "jgwill/Miadi#1341");
+  assert.notEqual(done.isError, true, done.content[0].text);
+  const answer = JSON.parse(done.content[0].text);
+  assert.equal(answer.decision, "declined");
+  assert.equal(answer.state, "completed");
+  assert.equal(answer.receipt.decision, "done_elsewhere");
+  assert.equal(answer.receipt.outcome, "done_elsewhere");
+  assert.equal(answer.summary, "Done outside this request, as Guillaume decided. Nothing ran.");
+  assert.equal(answer.projection.label, "Done outside this request");
+  assert.equal(answer.projection.standing, "done");
+  assert.equal(reviewCalls.length, calls, "nothing was called");
+  const page = await (await approvalPost(run.data.approval_url, { person_token: ADMIN })).text();
+  assert.match(page, /Done outside this request/);
+  assert.doesNotMatch(page, /name="decision"/, "nothing is left to decide");
+});
+
+
 test("A1: a request decided on a card shows as decided on the approval page, and the review is called once", async () => {
   const req = await awaitingReview(REVIEW_OK);
   const { admin, token } = await cardFor(req.data.id);
@@ -2299,6 +2371,19 @@ test("read_episode_file returns a listed file whole, with its size and a sha256 
   }
   // Read only: no call but GET reached Miadi's file door.
   assert.ok(miadiCalls.filter((c) => c.path.includes("/files")).every((c) => c.method === "GET"));
+});
+
+test("get_evidence answers the episode's stages as Miadi proves them, without the host's paths (jgwill/Miadi#1267)", async () => {
+  const { stages } = (await call(READER, "get_evidence", { episode: "548" })).data;
+  assert.equal(stages.all_proven, false);
+  assert.deepEqual(stages.proofs, [
+    { stage: "created", state: "proven", observed: `${EP_FOLDER}/episode.yaml` },
+    { stage: "committed", state: "proven", observed: "250b95f1 ep548: the question" },
+    { stage: "pushed", state: "unproven", observed: "2" },
+    { stage: "registered", state: "proven", observed: "HTTP 200 from the chronicle wheel" },
+    { stage: "receipt-verified", state: "proven", observed: "receipt state=registered url=the chronicle wheel" },
+  ]);
+  assert.doesNotMatch(JSON.stringify(stages), /\/srv\/|https?:|\d+\.\d+\.\d+\.\d+/);
 });
 
 test("get_evidence keeps its listing and gives each readable text file the ref that reads it", async () => {

@@ -29,8 +29,9 @@ This page talks directly to the tide daemon. Two transport paths exist: Unix soc
 - `@/components/tide/reply-annotator.tsx` — Annotate the agent's last reply and deliver the review (tmux only; mounted by the inspector, driven from its composer)
 - `@/components/tide/use-reply-presence.ts` — who is writing on which part of the reply (`/api/tide/annotate/presence`, store `lib/tide-annotate-presence.ts`), drawn in the part's thread through the annotator's `presence` prop; the cockpit's own note told through `onDraftChange` (jgwill/Miadi#643)
 - `@/components/tide/team-badge.tsx`, `pop-menu.tsx`, `use-tide-identity.ts` — the session's team (`/api/tide/teams`), the bar's menus, who is looking and what they may do (jgwill/Miadi#817)
-- `@/components/tide/companion-opener.tsx` — the header's companion glyphs (`/api/factory/agents`) and the opener they show
-- `@/components/tide/team-start.tsx` — the New session tab: choose a team, then name, account, folder, agent, Remote Control and first prompt; the plan shows as the fields change and Start sends its fingerprint. `POST /api/tide/teams/sessions` runs `mct new --json` through `startTeamSession` in `@miadi/tide`, or in another account of the host through `@/lib/account-team-start.ts`: that account runs `mct new` itself, typed into a shell the door opens there (jgwill/Miadi#1301, tests in `tests/account-team-start.test.mjs` and `tests/account-team-start-route.test.mjs`). The accounts offered are `teamAccounts` in `@/lib/cockpit-accounts.ts`; `@/lib/tide-team-session.ts` holds what the page and route agree on, tests in `tests/tide-team-session.test.mjs` (jgwill/Miadi#936)
+- `@/components/tide/companion-opener.tsx` — the header's companion glyphs (`/api/factory/agents`) and the opener they show. A companion is opened in a ceremony: the episode's root ceremony, unless another open one of the episode is chosen beside the number, and an episode with none is refused with the reason (`tide companion open`, ironsilk ≥ 0.9.140). `@/lib/companion-places.ts` builds the choices from `/api/chronicle/episodes/<ref>/wheel`, `@/lib/companion-place.ts` checks the one asked, tests in `tests/companion-in-ceremony.test.mjs`. The spec is `companion-in-circle` in the kit's `mia-episode-companion` (jgwill/Miadi#1197, jgwill/miadi-orchestration-kit#54)
+- `@/components/tide/companion-badge.tsx` — a companion's session says in the inspector's bar what the companion does now; its menu holds the phone page and the QR code. The card is `@/components/companion/running-companions.tsx`, the one drawing the ceremony's page, the circle and the episode's room use too, and `GET /api/tide/companion/running` answers it (`lib/running-companions.ts`). The phone page asks nobody to sign in: its address leaves only through that door, for a person who may open a companion there (jgwill/Miadi#1197, jgwill/Miadi#883).
+- `@/components/tide/team-start.tsx` — the New session tab: choose a team, then name, account, folder, agent, Remote Control and first prompt; the plan shows as the fields change and Start sends its fingerprint. `POST /api/tide/teams/sessions` runs `mct new --json` through `startTeamSession` in `@miadi/tide`, or in another account of the host through `@/lib/account-team-start.ts`: that account runs `mct new` itself, typed into a shell the door opens there (jgwill/Miadi#1301, tests in `tests/account-team-start.test.mjs` and `tests/account-team-start-route.test.mjs`). The accounts offered are `teamAccounts` in `@/lib/cockpit-accounts.ts`; `@/lib/tide-team-session.ts` holds what the page and route agree on, tests in `tests/tide-team-session.test.mjs` (jgwill/Miadi#936). The models offered here and in the companion openers are the kit's `teams/models.json`, read at each request by `@/lib/factory-models.ts` and asked for by `use-session-models.ts` at `/api/tide/models`: a new model is a line in that file, never code (jgwill/Miadi#1338)
 - `@/components/tide/copy-chip.tsx` — `CopyChip`, `copyText`: every copy in the cockpit
 - `@/components/tide/drafts-card.tsx` — the Drafts tab, one row per draft that unfolds its facts, labels and words: `/api/tide/drafts`, `…/<id>/withdraw`, `…/<id>/ready` and `…/<id>/unready` (jgwill/Miadi#691, Episode 548 S2, H3, R1). A draft's words only for its author, never a Send: the ready flag is the person's consent and tide sends. The projection per reader is `@/lib/tide-drafts.ts` (tests in `tests/tide-drafts.test.mjs`), the reach and the withdrawer `@/lib/tide-drafts-access.ts`
 - `@/lib/tide-view-url.ts` — full screen, annotating, the reply part and the cockpit's tab (`view`, `team`) in the URL; tests in `tests/tide-view-url.test.mjs`
@@ -92,6 +93,20 @@ annotate and an `Ellipsis` menu for clear and the commands. Every control in the
 composer is a lucide icon (`skills/miadi-ui-signature`); a Unicode character is not an icon
 here. Enter is `tide_submit`. Never add Tab or Shift-Tab: they change a Claude prompt's
 permission mode.
+
+## A companion's context comes from its ceremony (jgwill/Miadi#1197)
+
+The cockpit opens the seat and chooses the ceremony. The seat builds its context itself:
+
+- At its start the seat's SessionStart hook writes its participation in that ceremony, in its own
+  name, and tells it the ceremony, the circle and the exchange file. Do not carry the conversation
+  in the starter prompt.
+- To show what was said, read `GET /api/ceremony/<id>/exchange`, never the pane's scrollback. Who
+  takes part is `GET /api/ceremony/<id>/participations`.
+- When the plan says `participation.held: false`, show `participation.why` as it is. A seat with no
+  node on the wheel is never opened in another agent's name.
+- What the seat does with the ceremony afterwards (turns, diary entries, the exchange) is the kit's
+  `claude/mia-episode-companion/skills/mia-episode-companion/SKILL.md`, "The talking circle".
 
 ## Tabs, and the inspector stays in view (jgwill/Miadi#936)
 

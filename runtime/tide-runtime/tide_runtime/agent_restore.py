@@ -95,12 +95,13 @@ from typing import Callable
 from tide_runtime.interrupted import (SHELL_STATUS, PlanSeat, Turn, Work, first_prompt, interrupted, waits_for_a_take,
                                       mark_briefed, open_background, plan_is_pending, plan_seat, seat_briefing, still_unanswered,
                                       transcript_of, turn_at_cut)
+from tide_runtime import codex_box
 from tide_runtime.launchers import CODE_MODE_ENV, Launcher, claude_in_code_mode, resume_argv
 from tide_runtime.pane_agents import RESUME_NOTE_OPTION, tool_note
 from tide_runtime.pane_drafts import TYPED_OPTION, SHELL_WAITS, shell_waiting  # noqa: F401
 from tide_runtime.pane_drafts import (AGENT_BOXES, IMAGE, LOST, RETYPE_AFTER_SECONDS, Draft, DraftStore,
-                                      claim as claim_draft, dismiss as dismiss_draft, kept_images, mark_restored,
-                                      put_back_session_id, read_agent_box, release, wait_for_prompt, waiting)
+                                      claim as claim_draft, dismiss as dismiss_draft, kept_images, key_pressed, mark_restored,
+                                      put_back_session_id, read_agent_box, release, wait_for_prompt, waiting, was_sent)
 from tide_runtime.pane_drafts import _same as same_words
 from tide_runtime.duties import Duty, DutyStore, briefing_for, enabled_here
 from tide_runtime.steering import Steer, last_steers, record_briefing
@@ -1094,6 +1095,7 @@ SHELL_SETTLE_SECONDS = 1.5
 AGENT_COMMANDS = {"claude", "codex", "node", "gemini"}  # a pane running one is not a shell still starting
 SHELL_READY_WAIT_SECONDS = 240.0  # how long a restore waits, at most, for its shells before typing anyway
 CONFIRM_WAIT_SECONDS = 20.0  # how long a relaunched agent gets to show in its pane, before one retype
+STAYS_SECONDS = 6.0  # an agent that refuses its command line shows for a moment, says why and ends
 
 
 def pane_shell_waiting(pane_id: str) -> bool:
@@ -1131,7 +1133,9 @@ def confirm_started(steps: list[RestoreStep], *, current_command: Callable[[str]
                     wait: float = CONFIRM_WAIT_SECONDS) -> None:
     """Each agent relaunched shows in its pane, or its shell waits at the prompt again and the line is typed
     once more; one that still does not show ends ``failed: the agent did not start``, which the restore's
-    state keeps for the next restore (``pending_terminals``)."""
+    state keeps for the next restore (``pending_terminals``). One that shows and ends within
+    ``STAYS_SECONDS`` is not back either: ``failed: the agent ended as it started``. On 2026-12-25 a codex
+    that refused a flag was counted as running."""
     def started(step: RestoreStep) -> bool:
         try:
             return current_command(step.pane_id) not in SHELLS
@@ -1140,6 +1144,7 @@ def confirm_started(steps: list[RestoreStep], *, current_command: Callable[[str]
 
     pending = [step for step in steps if step.action in AGENT_ACTIONS and step.pane_id
                and step.done.startswith("relaunched")]
+    relaunched = list(pending)
     for attempt in (1, 2):
         by = clock() + wait
         while True:
@@ -1162,7 +1167,14 @@ def confirm_started(steps: list[RestoreStep], *, current_command: Callable[[str]
                 step.done = "failed: the agent did not start"
                 record(step)
         if not pending:
-            return
+            break
+    relaunched = [step for step in relaunched if step.done.startswith("relaunched")]
+    if relaunched:
+        sleep(STAYS_SECONDS)
+    for step in relaunched:
+        if not started(step):
+            step.done = "failed: the agent ended as it started"
+            record(step)
 
 
 def session_commands(target: str) -> list[str]:
@@ -2150,6 +2162,25 @@ def type_with_images(pane_id: str, text: str, images: dict[str, Path],
             type_text(pane_id, part)
 
 
+def box_words(pane_id: str, command: str) -> str | None:
+    """What the input box of the agent in a pane holds: "" when empty, None when it shows no box."""
+    return codex_box.words(pane_id) if command == codex_box.COMMAND else read_agent_box(pane_id)
+
+
+def start_agent(draft: Draft, store: DraftStore) -> str | None:
+    """Start again, in its own pane, an agent that had no prompt yet when the machine went down: it left no
+    session to resume, and its unsent words have no other box to go to. Returns the pane, or None when something
+    else runs there or its prompt holds words."""
+    from tide_runtime.draft_whole import prompt_empty
+
+    pane = current_panes().get((draft.session, draft.window, draft.pane))
+    if pane is None or pane.command not in SHELLS or not pane_shell_waiting(pane.pane_id) \
+            or memory_available() < DEFAULT_MEMORY_FLOOR_BYTES or prompt_empty(store, pane.pane_id, timeout=5.0) is not True:
+        return None
+    tmux_send(pane.pane_id, draft.start, True)
+    return pane.pane_id
+
+
 def restore_agent_drafts(
     store: DraftStore,
     started: float,
@@ -2158,27 +2189,41 @@ def restore_agent_drafts(
     wait: float = 120.0,
     record: Callable[[RestoreStep], None] = lambda step: None,
     agents: Callable[[float], list[tuple[PaneNow, str]]] = agents_now,
-    read_box: Callable[[str], str | None] = read_agent_box,
+    read_box: Callable[[str], str | None] | None = None,
     type_text: Callable[[str, str], None] = type_into_box,
     paste: Callable[[str, Path], None] = paste_image,
     sleep: Callable[[float], None] = time.sleep,
     clock: Callable[[], float] = time.monotonic,
     trust: Callable[[], object] = lambda: None,
+    type_codex: Callable[[str, str, dict[str, Path]], None] = codex_box.type_back,
+    arrived: Callable[[str, str], bool] = codex_box.arrived,
+    start: Callable[[Draft, DraftStore], str | None] = start_agent,
+    panes: Callable[[], dict] = current_panes,
 ) -> list[RestoreStep]:
     """Type each agent draft back into its agent's empty input box, once that agent runs again.
     While it waits it answers the trust prompts the agents' own command lines already answered
     (``agent_return.accept_trust_prompts``, jgwill/Miadi#1285).
 
     An agent that does not come back within ``wait``, and a box that already holds words, are left
-    as they are: the draft waits for the next restore or ``tide drafts restore``."""
+    as they are: the draft waits, and ``give_back`` types it once that agent runs with an empty box."""
     steps = {draft.id: RestoreStep(action="agent-draft", session=draft.session, window=draft.window,
                                    pane=draft.pane, session_id=draft.id, name=draft.box, state=draft.state,
                                    command=draft.text, kind="draft", draft_session_id=draft.agent_session_id)
              for draft in drafts}
     pending = [draft for draft in drafts if draft.agent_session_id]
+    begun: dict[str, str] = {}  # drafts whose agent has no session: the pane it was started again in
     for draft in drafts:
-        if not draft.agent_session_id:
+        if draft.agent_session_id:
+            continue
+        try:
+            pane_id = start(draft, store) if draft.start else None
+        except (OSError, RuntimeError, subprocess.SubprocessError):
+            pane_id = None
+        if pane_id is None:
             steps[draft.id].done = "skipped: no agent session is known for it"
+        else:
+            begun[draft.id] = pane_id
+            pending.append(draft)
     end = clock() + wait
     rounds = 0
     while pending:
@@ -2191,14 +2236,15 @@ def restore_agent_drafts(
         rounds += 1
         try:
             running = {sid: pane for pane, sid in agents(started)}
+            by_pane = {pane.pane_id: pane for pane in panes().values() if pane.command in AGENT_BOXES} if begun else {}
         except (OSError, RuntimeError, subprocess.SubprocessError):
-            running = {}
+            running, by_pane = {}, {}
         for draft in list(pending):
-            pane = running.get(draft.agent_session_id)
+            pane = by_pane.get(begun[draft.id]) if draft.id in begun else running.get(draft.agent_session_id)
             if pane is None:
                 continue
             try:
-                box = read_box(pane.pane_id)
+                box = read_box(pane.pane_id) if read_box else box_words(pane.pane_id, pane.command)
             except (OSError, RuntimeError, subprocess.SubprocessError):
                 box = None
             if box is None:
@@ -2217,15 +2263,20 @@ def restore_agent_drafts(
                 step.done = "skipped: its input box already holds words"
                 continue
             before = claim_draft(store, draft.id, pane.pane_id, started)
+            whole = True
             try:
-                type_with_images(pane.pane_id, draft.text, kept_images(store, draft), type_text, paste)
+                if pane.command == codex_box.COMMAND:
+                    type_codex(pane.pane_id, draft.text, kept_images(store, draft))
+                    whole = arrived(pane.pane_id, draft.text)
+                else:
+                    type_with_images(pane.pane_id, draft.text, kept_images(store, draft), type_text, paste)
             except (OSError, RuntimeError, subprocess.SubprocessError) as error:
                 if before:
                     release(store, draft.id, before)
                 step.done = f"failed: {error}"
                 continue
             mark_restored(store, [(draft.id, pane.pane_id, pane.session, pane.window, pane.pane)], started)
-            step.done = "typed: agent draft"
+            step.done = "typed: agent draft" + ("" if whole else ", not seen whole in its box")
         if not pending or last:
             break
         sleep(2.0)
@@ -2243,6 +2294,50 @@ def retype_lost(store: DraftStore, started: float, *, now: float | None = None, 
     lost = [draft for draft in store.read() if draft.box and draft.state == "parked" and draft.reason == LOST
             and draft.server_started == started and now - draft.lost_at >= RETYPE_AFTER_SECONDS]
     return restore_agent_drafts(store, started, lost, wait=0.0, **kw) if lost else []  # type: ignore[arg-type]
+
+
+GIVE_BACK_LOOK_SECONDS = 60.0  # between two looks at which session runs in which pane
+GIVE_BACK_QUIET_SECONDS = 10.0  # nobody pressed a key there for this long
+
+
+def give_back(store: DraftStore, started: float, looked: dict, *, now: float | None = None,
+              over: Callable[[Path, float], bool] | None = None, panes: Callable[[], dict] = current_panes,
+              agents: Callable[[float], list[tuple[PaneNow, str]]] = agents_now,
+              read_box: Callable[[str], str | None] | None = None,
+              pressed: Callable[[str, float], bool] = key_pressed,
+              sent: Callable[[Draft], bool] = was_sent, **kw: object) -> list[RestoreStep]:
+    """Type back the unsent words of an agent that returned after the restore: one kept down because nobody
+    had written to it for a week, one slower than the restore waited, one resumed by hand. The restore typed
+    into the agents it found, and nothing looked again: words waited in the store beside the running agent, and
+    expired after a week (draft:a9ea038c927a at the restart of 2026-12-22 05:19, jgwill/Miadi#1300).
+
+    Once for each draft, into an empty box, with nobody at its keys. Words the person wrote again and sent
+    meanwhile are not typed: the draft is dismissed. ``looked`` remembers between two calls which session runs
+    where, so a look costs one list of panes."""
+    now = time.time() if now is None else now
+    held = {draft.agent_session_id: draft for draft in sorted(waiting(store, started), key=lambda d: d.changed_at)
+            if draft.box and draft.agent_session_id and draft.server_started < started}
+    if not held:
+        return []
+    if over is None:
+        from tide_runtime.agent_return import boot_restore_over as over
+    if not over(store.root.parent, started):
+        return []
+    seen = frozenset((pane.pane_id, pane.pane_pid, pane.command) for pane in panes().values() if pane.command in AGENT_BOXES)
+    if looked.get("seen") != seen or now - looked.get("at", 0.0) >= GIVE_BACK_LOOK_SECONDS:
+        looked.update(seen=seen, at=now, agents=agents(started))
+    ready = []
+    for pane, sid in looked["agents"]:
+        if sid not in held or held[sid] in ready:
+            continue
+        if sent(held[sid]):
+            dismiss_draft(store, held[sid].id, "the same words were sent in its session since the restart")
+            continue
+        box = read_box(pane.pane_id) if read_box else box_words(pane.pane_id, pane.command)
+        if box is not None and (not box or same_words(box, held[sid].text)) and not pressed(pane.pane_id, now - GIVE_BACK_QUIET_SECONDS):
+            ready.append(held[sid])
+    return restore_agent_drafts(store, started, ready, wait=0.0, agents=agents, read_box=read_box,
+                                panes=panes, **kw) if ready else []  # type: ignore[arg-type]
 
 
 def pane_address(pane_id: str) -> tuple[str, int, int]:

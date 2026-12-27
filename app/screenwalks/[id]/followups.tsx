@@ -1,7 +1,8 @@
 // The walk's follow-ups on its own page, grouped as the Portal presents them: Needs attention, In hand, Blocked, Done
-// (with evidence), Declined or superseded. Read from the walk's follow-up log (jgwill/Miadi#1241). The items of the
-// follow-up and unfinished lists not yet born are offered to whoever may act on the walk's portal records: Blue's
-// follow-through step, jgwill/Miadi#1323. Server only.
+// (with evidence), Declined or superseded. Read from the walk's follow-up log (jgwill/Miadi#1241). A walk registered
+// from Guillaume's decision of 2026-12-21 on has its follow-ups from registration, all candidates, and one press
+// promotes one. On a walk registered before, or where a birth is owed, the items not yet born are offered to whoever
+// may act on the walk's portal records: Blue's follow-through step, jgwill/Miadi#1323. Server only.
 import type { ReactNode } from "react"
 import {
   ArrowDownToLine,
@@ -19,23 +20,31 @@ import {
   CircleEllipsis,
   CircleUser,
   ClipboardList,
+  ClockAlert,
   Info,
+  ScanText,
   TriangleAlert,
 } from "lucide-react"
 import { FONT_MONO, PALETTE } from "@/app/chronicle/lib/theme"
+import { takeUpCovers, takeUpNow, takeUpStanding, takeUpUnavailable } from "@/lib/follow-up-take-up"
 import { portalFile, readLog, staleDays } from "@/lib/screenwalk-portal"
 import type { FoundRegistration } from "@/lib/screenwalk-registry"
 import {
   FOLLOWUP_STALE,
   SCREENWALK_FOLLOWUP_FILE,
+  TAKE_UP_LEAD,
+  bornAtRegistration,
   followUpsOf,
   groupFollowUps,
+  unbornSegments,
   type FollowUp,
   type FollowUpEvent,
   type FollowUpState,
 } from "@/packages/episodic-memory-schema/src/screenwalk-portal"
 import { BODY, FACTS, ICON, ROW, ROW_CLASS, SECTION, SOUTH_INK, SectionTitle, day } from "../components"
 import { BirthFollowUps, type UnbornList } from "./followups-birth"
+import { PromoteFollowUp } from "./followups-promote"
+import { AskTakeUp, TakeUpCounts, TakeUpLine, TakeUpWatch } from "./followups-take-up"
 import { itemAnchor } from "./nonlinear"
 
 const LIST = { display: "grid", gap: 6, gridTemplateColumns: "minmax(0, 1fr)", listStyle: "none", margin: 0, padding: 0 } as const
@@ -46,7 +55,7 @@ const NOTE = { ...BODY, alignItems: "flex-start", color: PALETTE.textDim, displa
 
 /** A FollowUp's state in words, for the line of facts and for a screen reader. */
 const STATE_WORDS: Record<FollowUpState, string> = {
-  candidate: "candidate: inferred, awaits a named confirmation",
+  candidate: "candidate: waits for a person to promote it",
   open: "open",
   reopened: "reopened",
   claimed: "claimed",
@@ -93,18 +102,40 @@ function GroupGlyph({ group, empty = false }: { group: string; empty?: boolean }
   return <Ban {...props} color={PALETTE.faint} />
 }
 
-/** Who bore the walk's follow-ups, said once: each actor and day with how many. */
-function bornBy(list: FollowUp[]): string[] {
+/** Who bore the walk's follow-ups, said once: each actor and day with how many, and whether the registration brought them. */
+function bornBy(list: FollowUp[], events: FollowUpEvent[]): string[] {
+  const brought = new Map(events.filter((e) => e.event === "born").map((e) => [e.followup, e.data?.brought_by]))
   const n = new Map<string, number>()
   for (const f of list) {
-    const k = `${f.born.by.name} on ${day(f.born.at)}`
+    const by = brought.get(f.id)
+    const k = `${f.born.by.name} on ${day(f.born.at)}${by === "registration" ? ", with the registration" : by === "amendment" ? ", with an amendment" : ""}`
     n.set(k, (n.get(k) ?? 0) + 1)
   }
   return [...n].map(([k, c]) => `${c} by ${k}`)
 }
 
-function FollowUpRow({ f }: { f: FollowUp }) {
+/** What a group holds, where one number hides it: the candidates, the open ones, the stale ones. */
+function within(items: (FollowUp & { stale?: boolean })[]): string {
+  const n = (test: (f: FollowUp & { stale?: boolean }) => boolean) => items.filter(test).length
+  const parts = [
+    [n((f) => f.state === "candidate"), "candidate", "candidates"],
+    [n((f) => f.state === "open" || f.state === "reopened"), "open", "open"],
+    [n((f) => !!f.stale), "stale", "stale"],
+  ] as const
+  return parts.filter(([count]) => count > 0).map(([count, one, many]) => `${count} ${count === 1 ? one : many}`).join(", ")
+}
+
+/** Who promotes from this page, and in what capacity; null when the reader may not act. */
+type Promoter = { walk: string; actor: string; capacity: { capacity: string; mandate_source: string }; agent: boolean } | null
+
+/** What the take-up model needs to show on a row: whether it reads this walk, and who may correct it, a person only. */
+type Taken = { ruler: string | null; capacity: { capacity: string; mandate_source: string }; reading: Set<string>; failed: Map<string, string> } | null
+
+function FollowUpRow({ f, now, promoter, taken }: { f: FollowUp & { stale?: boolean }; now: number; promoter: Promoter; taken: Taken }) {
   const s = f.source
+  // An agent promotes only what an agent can take, as the door checks again; on a walk the model does not read, any.
+  const promotes = promoter && !(promoter.agent && taken && f.take_up.standing?.outcome !== "agent_now") ? promoter : null
+  const quiet = Math.floor((now - Date.parse(f.last_event_at)) / 86_400_000)
   const anchor = s.kind === "segment" && s.purpose && s.segment ? itemAnchor(`${s.purpose}/${s.segment}`) : null
   const at = s.start ? (s.end && s.end !== s.start ? `${s.start}–${s.end}` : s.start) : null
   return (
@@ -127,23 +158,40 @@ function FollowUpRow({ f }: { f: FollowUp }) {
           </a>
         )}
       </span>
-      <p className="miadi-facts" style={{ ...FACTS, paddingLeft: 23 }}>
-        <span title={STATE_WORDS[f.state]}>{f.state === "candidate" ? "candidate" : f.state === "contributed" ? "contributed" : STATE_WORDS[f.state]}</span>
-        {at && <span>at {at}</span>}
-        {f.named_in_walk && <span>named in the walk: {f.named_in_walk.name}</span>}
-        {f.claimed_by && <span>claimed by {f.claimed_by.actor.name}</span>}
-        {f.evidence.length > 0 && <span>evidence {f.evidence.length}</span>}
-        {f.blocked_by.length > 0 && <span>blocked by {f.blocked_by.join(", ")}</span>}
-      </p>
+      {taken && (
+        <div style={{ minWidth: 0, paddingLeft: 23 }}>
+          <TakeUpLine walk={f.screenwalk} id={f.id} takeUp={f.take_up} reading={taken.reading.has(f.id)} failed={taken.failed.has(f.id)} ruler={taken.ruler} capacity={taken.capacity} />
+        </div>
+      )}
+      <div style={{ alignItems: "center", display: "flex", flexWrap: "wrap", gap: 8, marginTop: promotes && f.state === "candidate" ? (taken ? 4 : 8) : 0, minWidth: 0, paddingLeft: 23 }}>
+        <p className="miadi-facts" style={{ ...FACTS, flex: "1 1 180px", minWidth: 0 }}>
+          <span title={STATE_WORDS[f.state]}>{f.state === "candidate" ? "candidate" : f.state === "contributed" ? "contributed" : STATE_WORDS[f.state]}</span>
+          {f.stale && (
+            <span title="Open, unclaimed, and nothing recorded on it for longer than the stale interval" style={{ color: PALETTE.text }}>
+              <ClockAlert aria-hidden size={15} strokeWidth={1.9} style={{ ...ICON, display: "inline", marginRight: 4, verticalAlign: "-2px" }} />
+              stale, {quiet} days with no event
+            </span>
+          )}
+          {at && <span>at {at}</span>}
+          {f.named_in_walk && <span>named in the walk: {f.named_in_walk.name}</span>}
+          {f.confirmed && <span>promoted by {f.confirmed.by.name} on {day(f.confirmed.at)}</span>}
+          {f.claimed_by && <span>claimed by {f.claimed_by.actor.name}</span>}
+          {f.evidence.length > 0 && <span>evidence {f.evidence.length}</span>}
+          {f.blocked_by.length > 0 && <span>blocked by {f.blocked_by.join(", ")}</span>}
+        </p>
+        {promotes && <PromoteFollowUp walk={promotes.walk} id={f.id} text={f.text} candidate={f.state === "candidate"} agent={promotes.agent} actor={promotes.actor} capacity={promotes.capacity} />}
+      </div>
     </li>
   )
 }
 
 /**
  * The section. `mayAct` is whether the signed-in person may act on the walk's portal records (a steward, a reviewer or
- * the registrant, as the portal's door checks again on the write); `capacity` is what a birth from this page records.
+ * the registrant, as the portal's door checks again on the write); `capacity` is what a birth from this page records,
+ * `promoteCapacity` what a promotion does. `agent` is whether the reader is an agent: it corrects no answer of the
+ * take-up model, and promotes only what the model says an agent can take.
  */
-export function FollowUpsSection({ found, mayAct, actor, capacity }: { found: FoundRegistration; mayAct: boolean; actor: string; capacity: { capacity: string; mandate_source: string } }) {
+export function FollowUpsSection({ found, mayAct, agent, actor, capacity, promoteCapacity }: { found: FoundRegistration; mayAct: boolean; agent: boolean; actor: string; capacity: { capacity: string; mandate_source: string }; promoteCapacity: { capacity: string; mandate_source: string } }) {
   const r = found.record
   let events: FollowUpEvent[] = []
   let unreadable: string | null = null
@@ -154,12 +202,24 @@ export function FollowUpsSection({ found, mayAct, actor, capacity }: { found: Fo
   }
   const list = followUpsOf(events, r.screenwalk)
   const lastSeq = events.length ? events[events.length - 1].seq : 0
-  const { groups, stale } = groupFollowUps(list, { now: new Date().toISOString(), staleDays: staleDays() })
-  const born = new Set(list.map((f) => f.id))
-  const unborn: UnbornList[] = r.purposes
-    .filter((l) => l.purpose === "follow-up" || l.purpose === "unfinished")
-    .map((l) => ({ list: l.id, label: l.label, purpose: l.purpose as UnbornList["purpose"], segments: l.segments.filter((sg) => !born.has(sg.id)).map((sg) => ({ id: sg.id, label: sg.label })) }))
-    .filter((l) => l.segments.length > 0)
+  const now = new Date()
+  const { groups, stale } = groupFollowUps(list, { now: now.toISOString(), staleDays: staleDays() })
+  // From Guillaume's decision on, the registration bears its follow-ups itself: one still unborn is a birth owed.
+  const byItself = bornAtRegistration(r)
+  const promoter: Promoter = mayAct ? { walk: r.screenwalk, actor, capacity: promoteCapacity, agent } : null
+  const covered = takeUpCovers(r)
+  const taken: Taken = covered ? { ruler: mayAct && !agent ? actor : null, capacity: { capacity: "Correcting the take-up model's answer", mandate_source: "jgwill/Miadi#1323" }, ...takeUpNow(r.screenwalk, list.map((f) => f.id)) } : null
+  const answered = covered ? takeUpStanding(found) : null
+  const beingRead = !!taken && taken.reading.size > 0
+  const unread = covered ? list.filter((f) => !f.take_up.standing).map((f) => f.id) : []
+  // Why some have no answer, said once here: their rows only say that they were not read.
+  const unavailable = unread.length ? takeUpUnavailable() : null
+  const failures = new Map<string, string[]>()
+  for (const id of unread) {
+    const why = unavailable ?? taken?.failed.get(id)
+    if (why) failures.set(why, [...(failures.get(why) ?? []), id])
+  }
+  const unborn: UnbornList[] = unbornSegments(events, r).map(({ list: l, segments }) => ({ list: l.id, label: l.label, purpose: l.purpose as UnbornList["purpose"], segments: segments.map((sg) => ({ id: sg.id, label: sg.label })) }))
   const waiting = unborn.reduce((n, l) => n + l.segments.length, 0)
   const json = `/api/screenwalks/registrations/${encodeURIComponent(r.screenwalk)}/followups`
   return (
@@ -168,8 +228,12 @@ export function FollowUpsSection({ found, mayAct, actor, capacity }: { found: Fo
       <p style={{ ...NOTE, margin: "0 0 10px" }}>
         <Info aria-hidden size={15} strokeWidth={1.9} style={{ ...ICON, marginTop: 2 }} />
         <span>
-          Blue&apos;s follow-through step. Each follow-up and unfinished item of this walk becomes a record here, cited to its segment. A stated follow-up is born open. An unfinished item is born a candidate until someone confirms it by name. Claims, evidence and verification are kept in the walk&apos;s follow-up log.
-          {"days" in stale && stale.days ? ` A follow-up open and unclaimed for ${stale.days} days is flagged stale.` : ` The stale flag is held until its interval is confirmed (${FOLLOWUP_STALE.proposed_days} days proposed).`}
+          {byItself
+            ? "Each follow-up and unfinished item of this walk is born here with the registration, as a candidate cited to its segment. Once promoted, a candidate is open for someone to claim, and its row says who promoted it."
+            : "Blue’s follow-through step. Each follow-up and unfinished item of this walk becomes a record here, cited to its segment. A stated follow-up is born open. An unfinished item is born a candidate, and waits for a person to promote it."}{" "}
+          {byItself ? "" : "Claims, evidence and verification are kept in the walk’s follow-up log."}
+          {"days" in stale && stale.days ? ` An open, unclaimed follow-up with no event for more than ${stale.days} days is flagged stale.` : ` The ${FOLLOWUP_STALE.confirmed_days}-day stale flag is not turned on for this server.`}
+          {promoter && list.some((f) => f.state === "candidate" && (!agent || !covered || f.take_up.standing?.outcome === "agent_now")) ? ` Promote acts at once and records your name, ${actor}. This page has no button to take one back: a steward, or an agent for them, declines it with a reason through the registry.` : ""}
         </span>
       </p>
       <p className="miadi-facts" style={{ ...FACTS, margin: "0 0 4px" }}>
@@ -187,7 +251,7 @@ export function FollowUpsSection({ found, mayAct, actor, capacity }: { found: Fo
       </p>
       {list.length > 0 && (
         <p className="miadi-facts" style={{ ...FACTS, margin: "0 0 10px" }}>
-          {bornBy(list).map((b) => (
+          {bornBy(list, events).map((b) => (
             <span key={b}>born: {b}</span>
           ))}
         </p>
@@ -198,8 +262,33 @@ export function FollowUpsSection({ found, mayAct, actor, capacity }: { found: Fo
           <span style={{ minWidth: 0, overflowWrap: "anywhere" }}>The follow-up log cannot be read: {unreadable}</span>
         </p>
       )}
+      {answered && (
+        <>
+          <p style={{ ...NOTE, margin: "0 0 4px" }}>
+            <ScanText aria-hidden size={15} strokeWidth={1.9} style={{ ...ICON, marginTop: 2 }} />
+            <span>
+              The take-up model reads each one and says whether an agent can take it. <span style={{ color: PALETTE.text }}>{TAKE_UP_LEAD}</span>
+              {taken?.ruler ? " The pen on a row shows why it answered so, and corrects it in your words." : agent ? " An agent promotes only what an agent can take." : ""}
+            </span>
+          </p>
+          {!beingRead &&
+            [...failures].map(([why, ids]) => (
+              <p key={why} style={{ ...NOTE, margin: "0 0 4px" }}>
+                <TriangleAlert aria-hidden size={15} strokeWidth={1.9} style={{ ...ICON, color: SOUTH_INK, marginTop: 2 }} />
+                <span>
+                  Not read, {ids.join(", ")}: {why}.
+                </span>
+              </p>
+            ))}
+          <p className="miadi-facts" style={{ ...FACTS, margin: "0 0 10px" }}>
+            <TakeUpCounts counts={answered} />
+          </p>
+        </>
+      )}
+      {beingRead && <TakeUpWatch />}
+      {covered && mayAct && !takeUpUnavailable() && <AskTakeUp walk={r.screenwalk} unread={unread} reading={beingRead} />}
       <div style={{ height: 6 }} />
-      {!unreadable && mayAct && <BirthFollowUps id={r.screenwalk} revision={r.revision} lastSeq={lastSeq} lists={unborn} actor={actor} capacity={capacity} />}
+      {!unreadable && mayAct && <BirthFollowUps id={r.screenwalk} revision={r.revision} lastSeq={lastSeq} lists={unborn} asCandidates={byItself} actor={actor} capacity={capacity} />}
       {list.length === 0 && !unreadable && (waiting === 0 || !mayAct) && (
         <p style={{ ...BODY, margin: "0 0 10px" }}>
           {waiting > 0
@@ -214,10 +303,11 @@ export function FollowUpsSection({ found, mayAct, actor, capacity }: { found: Fo
             <h3 style={{ alignItems: "center", color: PALETTE.text, display: "flex", fontSize: 14, fontWeight: 650, gap: 6, margin: "14px 0 6px" }}>
               <GroupGlyph group={g.key} />
               {g.label}
+              {g.key === "needs-attention" && <span style={{ color: PALETTE.textDim, fontSize: 13, fontWeight: 400 }}>{within(g.items)}</span>}
             </h3>
             <ul style={LIST}>
               {g.items.map((f) => (
-                <FollowUpRow key={f.id} f={f} />
+                <FollowUpRow key={f.id} f={f} now={now.getTime()} promoter={promoter} taken={taken} />
               ))}
             </ul>
           </div>
